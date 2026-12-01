@@ -2202,12 +2202,15 @@ function sepFrom(r) {
   const rule = (S.sepDb.rules || []).filter(x => x.sep === r.sep && x.prd === p && (x.pla === r.pla || x.pla === '*')).sort((a, b) => b.from.localeCompare(a.from))[0];
   return rule ? rule.from : '';
 }
-// ใช้ SEP ชุดก่อน Install ทั้งที่ตัวอย่างอยู่หลัง Install → ต้องตั้ง SEP ใหม่ (หรือแก้วันเริ่มใช้)
+// เตือนเฉพาะ Install ที่ "เพิ่งเกิด" (ภายใน 1 เดือนก่อนวันที่ตัวอย่าง) แล้ว SEP ยังเป็นชุดของเดือนก่อน Install
+// · Install เก่ากว่านั้นถือว่าตั้ง SEP เรียบร้อยแล้ว · เทียบเป็นรายเดือน (SEP เริ่มใช้เดือนเดียวกับ Install = ชุดใหม่แล้ว)
+const INSTALL_RECENT_DAYS = 31;
 function staleSep(r) {
   if (!r.sep || r.status === 'dup') return null;
   const ins = installFor(r); if (!ins) return null;
+  if ((Date.parse(r.d) - Date.parse(ins.date)) / 864e5 > INSTALL_RECENT_DAYS) return null;
   const from = sepFrom(r);
-  return from && from >= ins.date ? null : Object.assign({ from }, ins);
+  return from && from.slice(0, 7) >= ins.date.slice(0, 7) ? null : Object.assign({ from }, ins);
 }
 const dmy = iso => String(iso || '').replace(/(\d{4})-(\d{2})-(\d{2})/, (_, y, m, d) => d + '/' + m + '/' + y.slice(2));
 
@@ -2219,7 +2222,7 @@ function gotoNewSep(r) {
   const has = Object.values(S.sepDb.sets).some(x => x.prd === r.prd);
   const pars = NIR.PARAM_KEYS.filter(p => S.preview.some(x => x.prd === r.prd && x.v[p]));
   const st = staleSep(r);
-  renderPDetail(r.prd, { kind: 'eqa', newPrd: !has, pla: r.pla, fromDate: st ? st.date : r.d, pars,
+  renderPDetail(r.prd, { kind: 'eqa', newPrd: !has, pla: r.pla, fromDate: st ? st.date.slice(0, 7) + '-01' : r.d, pars,
     newCode: has ? undefined : r.prd.replace(/[^A-Za-z0-9]/g, '').slice(0, 6).toUpperCase() + '1' });
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
