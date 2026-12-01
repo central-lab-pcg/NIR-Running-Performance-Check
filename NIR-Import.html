@@ -1650,6 +1650,7 @@ async function initLoad() {
   const d = ls.get('nir_defaults', {});
   ['dPla', 'dTyp', 'dEqp', 'dSrc'].forEach(id => { if (d[id]) $(id).value = d[id]; });
   await checkRelay(); renderRelay();
+  loadInstalls();   // วัน Install จากหน้า Install & Bias (ไม่รอ)
   if (relayUrl() && !token() && S.relay && !S.relay.ok) $('globalNote').innerHTML = '<div class="note err" style="margin-bottom:12px">⚠️ <b>ต่อ Worker ไม่ได้ — ตอนนี้บันทึกขึ้นระบบไม่ได้</b> · สาเหตุ: ' + esc(S.relay.error || '') + '<br>ให้ Admin เปิด <span class="mono">' + esc(relayUrl().replace(/\/+$/, '')) + '/health</span> เพื่อตรวจ (ดูแท็บ ⚙️ ตั้งค่า)</div>';
   if (S.relay && S.relay.ok) $('globalNote').innerHTML = tokenExpiryNote();
   try { await loadState(); S.migrated = true; S.loadFailed = false; }
@@ -2146,6 +2147,70 @@ function sepOptions(prd, cur) {
     '<option value="__new">➕ สร้าง SEP ใหม่' + (prd ? ' ของ ' + esc(prd) : '') + '…</option>' +
     '<optgroup label="อื่นๆ">' + other.map(o).join('') + '</optgroup>';
 }
+// ── วัน Install จากหน้า Install & Bias (Cloudflare KV) ─────────────────────────
+// ตัวอย่างหลังวัน Install ต้องใช้ SEP ชุดที่เริ่มใช้ "ตั้งแต่วัน Install" เป็นต้นไป
+const BIAS_KV = 'https://silent-firefly-262f.imguy2727.workers.dev/kv/', BIAS_KV_SECRET = 'nir-bias-kv-2026-change-me';
+// ชื่อเครื่องในหน้า Bias → Plant / Eqp / Src ในหน้า Import (ช่องว่าง = ไม่เช็ก)
+const BIAS_LABELS = {
+  '169 LAB-DS2500': { pla: '169', eqp: 'DS2500', src: 'Lab' }, '169 QC-DS2500': { pla: '169', eqp: 'DS2500', src: 'QC' },
+  '169 QC-DS3': { pla: '169', eqp: 'DS3', src: 'QC' }, 'Rayong': { pla: 'Rayong' }, 'Indo DS2500': { pla: 'Indonesia', eqp: 'DS2500' },
+  'Indo DS3F': { pla: 'Indonesia', eqp: 'DS3F' }, 'Myanmar': { pla: 'Myanmar' }, 'Wet Food': { pla: 'Wet Food' }, 'POC': { pla: 'POC' },
+};
+// ชื่อ Product ที่หน้า Bias เรียกต่างจากหน้า Import
+const BIAS_PRD_ALIAS = { 'aqua food': 'Aqua FG&Mix2', 'mix1 online': 'Mix1', 'fg-online': 'FG-Online' };
+const prdTokens = x => String(x || '').toLowerCase().split(/[^a-z0-9ก-๙]+/).filter(Boolean).map(t => t.replace(/s$/, ''));
+function biasPrdMatch(importPrd, biasPrd) {
+  const al = BIAS_PRD_ALIAS[String(importPrd || '').toLowerCase()];
+  if (al && al.toLowerCase() === String(biasPrd || '').toLowerCase()) return true;
+  const a = prdTokens(importPrd), b = prdTokens(biasPrd);
+  if (!a.length || !b.length) return false;
+  const B = new Set(b);
+  if (a.length === b.length && a.every(t => B.has(t))) return true;          // RB,F,Ext = RB ext , F · BP-PL = BP PL · Cat Kibbles = Cat Kibble
+  return /[,+&]/.test(biasPrd) && a.every(t => B.has(t));                      // Product ในกลุ่ม เช่น SBM อยู่ใน "SBM, SBC"
+}
+async function loadInstalls() {
+  S.installs = []; S.installErr = '';
+  try {
+    const get = k => fetch(BIAS_KV + k, { cache: 'no-store', headers: { 'X-KV-Secret': BIAS_KV_SECRET } }).then(r => r.ok ? r.json() : null).catch(() => null);
+    const parts = (await Promise.all(['bin_a', 'bin_b', 'bin_c'].map(get))).filter(Boolean).map(j => j.record || j);
+    if (!parts.length) throw new Error('อ่านข้อมูล Install & Bias ไม่ได้');
+    const recs = [];
+    parts.forEach(d => ['bias_records', 'manual_records'].forEach(k => (d[k] || []).forEach(r => recs.push(r))));
+    recs.forEach(r => {
+      const full = r.date !== undefined;
+      const inst = full ? !!r.is_install : r.i === 1;
+      const date = full ? r.date : r.d, label = full ? (r.label || '') : (r.l || ''), prd = full ? r.product : r.p;
+      if (inst && date && label && prd) S.installs.push({ date: String(date).slice(0, 10), label, prd });
+    });
+  } catch (e) { S.installErr = e.message; toast('⚠️ อ่านวัน Install จากหน้า Install & Bias ไม่ได้ — รอบนี้ไม่ได้เช็ก SEP กับวัน Install'); }
+  if (S.preview && S.preview.length && S._lastHeader !== undefined) renderPreview(S._lastHeader);
+}
+function machineMatch(label, r) {
+  const m = BIAS_LABELS[label]; if (!m) return false;
+  const eq = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+  return eq(m.pla, r.pla) && (!m.eqp || eq(m.eqp, r.eqp)) && (!m.src || eq(m.src, r.src));
+}
+// Install ล่าสุดของเครื่อง+Product นี้ ที่เกิดก่อนหรือวันเดียวกับวันที่ตัวอย่าง
+function installFor(r) {
+  if (!S.installs || !r.prd || !r.d) return null;
+  return S.installs.filter(i => i.date <= r.d && machineMatch(i.label, r) && biasPrdMatch(r.prd, i.prd))
+    .sort((a, b) => b.date.localeCompare(a.date))[0] || null;
+}
+// วันเริ่มใช้ของ SEP ที่เลือก (ตามกฎ Product+Plant) · ไม่มีกฎ = ''
+function sepFrom(r) {
+  const p = NIR.normProduct(r.prd);
+  const rule = (S.sepDb.rules || []).filter(x => x.sep === r.sep && x.prd === p && (x.pla === r.pla || x.pla === '*')).sort((a, b) => b.from.localeCompare(a.from))[0];
+  return rule ? rule.from : '';
+}
+// ใช้ SEP ชุดก่อน Install ทั้งที่ตัวอย่างอยู่หลัง Install → ต้องตั้ง SEP ใหม่ (หรือแก้วันเริ่มใช้)
+function staleSep(r) {
+  if (!r.sep || r.status === 'dup') return null;
+  const ins = installFor(r); if (!ins) return null;
+  const from = sepFrom(r);
+  return from && from >= ins.date ? null : Object.assign({ from }, ins);
+}
+const dmy = iso => String(iso || '').replace(/(\d{4})-(\d{2})-(\d{2})/, (_, y, m, d) => d + '/' + m + '/' + y.slice(2));
+
 function gotoNewSep(r) {
   if (!r.prd) { toast('ใส่ product ก่อน แล้วค่อยสร้าง SEP'); return; }
   S.returnToImport = true;
@@ -2153,7 +2218,8 @@ function gotoNewSep(r) {
   S.selPrd = r.prd; $('pSearch').value = ''; renderPList();
   const has = Object.values(S.sepDb.sets).some(x => x.prd === r.prd);
   const pars = NIR.PARAM_KEYS.filter(p => S.preview.some(x => x.prd === r.prd && x.v[p]));
-  renderPDetail(r.prd, { kind: 'eqa', newPrd: !has, pla: r.pla, fromDate: r.d, pars,
+  const st = staleSep(r);
+  renderPDetail(r.prd, { kind: 'eqa', newPrd: !has, pla: r.pla, fromDate: st ? st.date : r.d, pars,
     newCode: has ? undefined : r.prd.replace(/[^A-Za-z0-9]/g, '').slice(0, 6).toUpperCase() + '1' });
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -2163,6 +2229,7 @@ function rowIssues(r, pars) {
   if (!r.smp) out.push(['r', 'ไม่มีชื่อ sample']);
   if (!r.prd) out.push(['r', 'ไม่รู้จัก product' + (r.prdName ? ': ' + r.prdName : '')]);
   else if (!r.sep) out.push(['a', 'ไม่พบ SEP → เลือก/สร้างในช่อง SEP']);
+  else { const st = staleSep(r); if (st) out.push(['r', '🔧 Install ใหม่ ' + dmy(st.date) + ' (' + st.label + ') แต่ SEP ' + r.sep + ' เริ่มใช้ ' + (st.from ? dmy(st.from) : '?') + ' — ก่อน Install → เลือก/สร้าง SEP ชุดใหม่ในช่อง SEP']); }
   if (r.prd && r.prdGuess && !r.userPrd) out.push(['b', (r.prdGuess.learned ? '🧠 ' : 'เดาจากรหัส ') + r.prdGuess.rule + (r.prdGuess.code ? ' · ' + r.prdGuess.code : '')]);
   else if (r.userSep && r.sep !== r.autoSep) out.push(['b', 'SEP เลือกเอง']);
   if (r.status !== 'dup' && (!r.pla || !r.eqp)) out.push(['r', 'ไม่มี ' + [!r.pla && 'Plant', !r.eqp && 'Eqp'].filter(Boolean).join(' / ') + ' → ระบบจะถามตอนบันทึก']);
@@ -2181,7 +2248,7 @@ function rowIssues(r, pars) {
   }
   return out;
 }
-const isProblem = r => !r.smp || !r.prd || (r.status !== 'dup' && (!r.pla || !r.eqp)) || (r.prd && !r.sep) || r.newInst || (r.conflicts && r.conflicts.length) || (r.status !== 'dup' && NIR.PARAM_KEYS.some(p => isOutlier(r, p)));
+const isProblem = r => !r.smp || !r.prd || !!staleSep(r) || (r.status !== 'dup' && (!r.pla || !r.eqp)) || (r.prd && !r.sep) || r.newInst || (r.conflicts && r.conflicts.length) || (r.status !== 'dup' && NIR.PARAM_KEYS.some(p => isOutlier(r, p)));
 
 function renderPreview(header) {
   const pars = NIR.PARAM_KEYS.filter(p => S.preview.some(r => r.v[p]));
