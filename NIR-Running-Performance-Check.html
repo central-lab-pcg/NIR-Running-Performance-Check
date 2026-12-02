@@ -2714,7 +2714,7 @@ function renderRawTable() {
       const nirStr=pd?fmtWC(nirv,p.key):'';
       const dStr=pd&&dv!=null?(dv>=0?'+':'')+fmtD(dv,p.key):'';
       const dCls=pd?diffHL(dv,pd):'';
-      c+=`<td class="grp-sep">${wcStr}</td><td>${nirStr}</td><td class="${dCls}">${dStr}</td>`;
+      c+=`<td class="grp-sep">${wcStr}</td><td>${nirStr}</td><td class="${dCls}" style="font-weight:800">${dStr}</td>`;
     });
     return `<tr style="${selStyle};cursor:pointer" onclick="toggleRawRow(${ri})" data-ri="${ri}">${c}</tr>`;
   }).join('');
