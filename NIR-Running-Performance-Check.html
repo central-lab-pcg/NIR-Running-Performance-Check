@@ -240,7 +240,7 @@ window.addEventListener('error', function (e) {
     const out = [];
     rows.forEach(r => {
       const mon = NIR.isoToMonthSerial(r.d || '1900-01-01');
-      const t = NIR.analysisKey(r);
+      const t = r.pos || (NIR.analysisKey(r) + '|' + String(r.no).padStart(8, '0'));   // ลำดับตั้งเองจากหน้า Import (▲▼) หรือเวลาวิเคราะห์จริง
       Object.keys(r.v || {}).forEach(par => {
         const [wc, nir] = r.v[par];
         if (wc === null || nir === null || wc === undefined || nir === undefined) return;

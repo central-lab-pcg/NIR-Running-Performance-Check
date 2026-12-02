@@ -224,6 +224,22 @@ window.addEventListener('error', function (e) {
   };
 
   // แถว slim → records แบบ long (รูปแบบเดียวกับที่ Dashboard ใช้เดิม)
+  NIR.analysisKey = function (r) {
+    const d = r.d || '1900-01-01', p2 = x => String(x).padStart(2, '0');
+    const all = [...String(r.smp || '').matchAll(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AP]M)?/gi)];
+    const m = all[all.length - 1];
+    if (!m) return d + ' 00:00:00';
+    let y = +m[3]; if (y > 2400) y -= 543;
+    let hh = +m[4] % 24; const ap = (m[7] || '').toUpperCase();
+    if (ap === 'PM' && hh < 12) hh += 12; if (ap === 'AM' && hh === 12) hh = 0;
+    const time = p2(hh) + ':' + m[5] + ':' + p2(m[6] || 0);
+    const cands = [[+m[2], +m[1]], [+m[1], +m[2]]]   // [เดือน, วัน] แบบ วัน/เดือน ก่อน แล้ว เดือน/วัน
+      .filter(([mo, dd]) => mo >= 1 && mo <= 12 && dd >= 1 && dd <= 31).map(([mo, dd]) => y + '-' + p2(mo) + '-' + p2(dd));
+    const exact = cands.find(c => c === d);
+    if (exact) return exact + ' ' + time;                                   // วันที่ตรงกับแถว → ใช้เวลาเรียงในวันนั้น
+    if (d.slice(8) === '01') { const sm = cands.find(c => c.slice(0, 7) === d.slice(0, 7)); if (sm) return sm + ' ' + time; }   // แถวที่มีแค่เดือน
+    return d + ' ' + time;                                                  // วันที่ถูกแก้เอง ฯลฯ → ใช้วันที่ของแถว
+  };
   NIR.slimToLong = function (rows, sepDb) {
     const out = [];
     rows.forEach(r => {
@@ -2635,19 +2651,22 @@ function renderData() {
   const onlyNoPla = $('qNoPla').checked;
   const onlyMis = $('qMis').checked;
   let list = S.rows.filter(r => inPla(r) && inPrd(r) && (!onlyNoPla || !r.pla || !r.eqp) && (!onlyMis || sepMismatch(r)) && (!m || NIR.monthOf(r.d) === m) && (!q || [r.no, r.smp, r.prd, r.sep, r.pla, r.lab].join(' ').toLowerCase().includes(q)));
-  list = list.slice().sort((a, b) => (+b.no || 0) - (+a.no || 0));
+  list = list.slice().sort((a, b) => orderKey(b).localeCompare(orderKey(a)));   // ล่าสุดอยู่บน = ลำดับเดียวกับกราฟ (กลับด้าน)
+  S._dataList = list;
+  const canMove = !!($('qPla').value && $('qPrd').value);
   const total = list.length; list = list.slice(0, 300);
   const pars = NIR.PARAM_KEYS.filter(p => list.some(r => r.v[p]));
   let h = '<table><thead><tr><th><input type="checkbox" id="dAll" style="width:auto"></th><th></th><th>No.</th><th>วันที่</th><th>Plant</th><th>Eqp</th><th>Product</th><th>SEP</th><th>Sample</th>' + pars.map(parTh).join('') + '</tr></thead><tbody>';
   list.forEach(r => {
-    h += '<tr><td><input type="checkbox" data-no="' + esc(r.no) + '" style="width:auto"' + (dataSel.has(String(r.no)) ? ' checked' : '') + '></td><td style="white-space:nowrap"><button class="edbtn" data-ed="' + esc(r.no) + '" title="แก้ไขแถวนี้">✏️</button>' + (r.hist && r.hist.length ? '<span class="badge a" title="' + esc(histTitle(r)) + '">แก้ ' + r.hist.length + '</span>' : '') + '</td><td class="mono">' + esc(r.no) + '</td><td class="mono">' + esc(r.d) + '</td><td>' + esc(r.pla) + '</td><td>' + esc(r.eqp) + '</td><td>' + esc(r.prd) + (sepMismatch(r) ? ' <span class="badge a" title="SEP ' + esc(r.sep) + ' เป็นของ ' + esc(sepPrd(r.sep)) + '">≠ SEP</span>' : '') + '</td><td class="mono">' + (r.sep && S.sepDb.sets[r.sep] ? esc(r.sep) : '<span class="badge a">' + esc(r.sep || 'ไม่มี') + '</span>') + '</td>' +
+    h += '<tr><td><input type="checkbox" data-no="' + esc(r.no) + '" style="width:auto"' + (dataSel.has(String(r.no)) ? ' checked' : '') + '></td><td style="white-space:nowrap"><button class="edbtn" data-ed="' + esc(r.no) + '" title="แก้ไขแถวนี้">✏️</button>' + (canMove ? '<button class="edbtn" data-mv="up" data-no2="' + esc(r.no) + '" title="เลื่อนขึ้น (ไปทีหลังในกราฟ)">▲</button><button class="edbtn" data-mv="dn" data-no2="' + esc(r.no) + '" title="เลื่อนลง (ไปก่อนในกราฟ)">▼</button>' : '') + (r.pos ? '<span class="badge b" title="ลำดับตั้งเอง">↕</span>' : '') + (r.hist && r.hist.length ? '<span class="badge a" title="' + esc(histTitle(r)) + '">แก้ ' + r.hist.length + '</span>' : '') + '</td><td class="mono">' + esc(r.no) + '</td><td class="mono">' + esc(r.d) + '</td><td>' + esc(r.pla) + '</td><td>' + esc(r.eqp) + '</td><td>' + esc(r.prd) + (sepMismatch(r) ? ' <span class="badge a" title="SEP ' + esc(r.sep) + ' เป็นของ ' + esc(sepPrd(r.sep)) + '">≠ SEP</span>' : '') + '</td><td class="mono">' + (r.sep && S.sepDb.sets[r.sep] ? esc(r.sep) : '<span class="badge a">' + esc(r.sep || 'ไม่มี') + '</span>') + '</td>' +
       '<td style="max-width:260px;overflow:hidden;text-overflow:ellipsis" title="' + esc(r.smp) + '">' + esc(r.smp) + '</td>' + pars.map(p => diffCell(r, p)).join('') + '</tr>';
   });
   h += '</tbody></table>';
   $('dataWrap').innerHTML = h;
-  $('dataMsg').textContent = total > 300 ? 'แสดง 300 จาก ' + total.toLocaleString() + ' แถว (ใช้ช่องค้นหา/เลือกเดือนเพื่อกรอง)' : total.toLocaleString() + ' แถว';
+  $('dataMsg').textContent = (canMove ? '▲▼ เลื่อนลำดับได้ (บน = ล่าสุด = ขวาสุดในกราฟ) · ' : 'เลือก Plant + Product เพื่อเลื่อนลำดับ ▲▼ · ') + (total > 300 ? 'แสดง 300 จาก ' + total.toLocaleString() + ' แถว (ใช้ช่องค้นหา/เลือกเดือนเพื่อกรอง)' : total.toLocaleString() + ' แถว');
   $('dataWrap').querySelectorAll('[data-no]').forEach(el => el.onchange = () => { el.checked ? dataSel.add(el.dataset.no) : dataSel.delete(el.dataset.no); });
   $('dataWrap').querySelectorAll('[data-ed]').forEach(el => el.onclick = () => openEdit(el.dataset.ed));
+  $('dataWrap').querySelectorAll('[data-mv]').forEach(el => el.onclick = () => moveRow(el.dataset.no2, el.dataset.mv));
   $('dAll').checked = list.length > 0 && list.every(r => dataSel.has(String(r.no)));
   $('dAll').onchange = e => { list.forEach(r => e.target.checked ? dataSel.add(String(r.no)) : dataSel.delete(String(r.no))); renderData(); };
 }
@@ -2679,7 +2698,9 @@ $('btnBulkSep').onclick = async () => {
 // ── แก้ไขข้อมูลที่บันทึกแล้ว + audit trail ───────────────────────────────
 // ทุกการแก้เก็บ { at, by, old:{ฟิลด์: ค่าเดิม, v:{พารามิเตอร์:[WC,NIR] เดิม}} } ต่อท้าย r.hist (ไม่ลบประวัติ)
 const ED_FIELDS = [['d', 'วันที่'], ['prd', 'Product'], ['sep', 'SEP'], ['smp', 'Sample'], ['pla', 'Plant'], ['typ', 'ประเภท'], ['eqp', 'Eqp'], ['src', 'Src'], ['lab', 'Lab No.']];
-const ED_LABEL = Object.fromEntries(ED_FIELDS);
+const ED_LABEL = Object.assign(Object.fromEntries(ED_FIELDS), { pos: 'ลำดับในกราฟ' });
+// ลำดับในกราฟ Running: ตั้งเอง (pos) หรือเวลาวิเคราะห์จริง + No. — หน้า Running ใช้สูตรเดียวกัน
+const orderKey = r => r.pos || (NIR.analysisKey(r) + '|' + String(r.no).padStart(8, '0'));
 function auditEdit(r, ch) {
   const old = {}; let n = 0;
   Object.keys(ch).forEach(k => {
@@ -2786,6 +2807,19 @@ function openEdit(no) {
       alert('ไม่สำเร็จ: ' + e.message);
     }
   };
+}
+// เลื่อนแถวขึ้น/ลง = สลับลำดับในกราฟ Running กับแถวข้างเคียง (Plant + Product เดียวกัน · เดือนเดียวกัน)
+async function moveRow(no, dir) {
+  const list = S._dataList || [];
+  const i = list.findIndex(r => String(r.no) === String(no));
+  const j = dir === 'up' ? i - 1 : i + 1;
+  if (i < 0 || j < 0 || j >= list.length) { toast(dir === 'up' ? 'อยู่บนสุดแล้ว' : 'อยู่ล่างสุดแล้ว'); return; }
+  const a = list[i], b = list[j];
+  if (NIR.monthOf(a.d) !== NIR.monthOf(b.d)) { toast('เลื่อนข้ามเดือนไม่ได้ — ถ้าเดือนผิด ให้แก้วันที่ด้วย ✏️'); return; }
+  const ka = orderKey(a), kb = orderKey(b), backup = JSON.stringify(S.rows);
+  auditEdit(a, { pos: kb }); auditEdit(b, { pos: ka });
+  try { await saveMonths([NIR.monthOf(a.d)], 'Reorder No.' + a.no + ' ⇄ No.' + b.no); renderData(); }
+  catch (e) { busy(false); S.rows = JSON.parse(backup); S._learn = null; S._idx = null; alert('ไม่สำเร็จ: ' + e.message); renderData(); }
 }
 $('btnBulkPrd').onclick = async () => {
   const prd = NIR.normProduct($('bulkPrd').value.trim());
