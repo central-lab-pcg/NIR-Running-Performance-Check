@@ -466,7 +466,7 @@ window.addEventListener('error', function (e) {
   };
 
   // วันที่หลายรูปแบบ → YYYY-MM-DD (d/m/y, d-m-y, พ.ศ., Excel serial, y-m-d)
-  NIR.parseDate = function (s) {
+  NIR.parseDate = function (s, order) {   // order: 'mdy' = เดือน/วัน/ปี (Excel แบบอเมริกัน) · ไม่ระบุ = วัน/เดือน/ปี
     if (s === null || s === undefined || s === '') return '';
     if (typeof s === 'number') return s > 20000 && s < 80000 ? NIR.excelSerialToISO(Math.floor(s)) : '';
     if (s instanceof Date) return isNaN(s) ? '' : s.toISOString().slice(0, 10);
@@ -479,7 +479,9 @@ window.addEventListener('error', function (e) {
     if (m) {
       let a = +m[1], b = +m[2]; const y = fy(+m[3]);
       let dd = a, mm = b;                       // ค่าเริ่มต้น: วัน/เดือน/ปี
+      if (order === 'mdy') { dd = b; mm = a; }
       if (b > 12 && a <= 12) { dd = b; mm = a; } // ถ้าเห็นชัดว่าเป็น เดือน/วัน/ปี
+      if (a > 12 && b <= 12) { dd = a; mm = b; } // ถ้าเห็นชัดว่าเป็น วัน/เดือน/ปี
       if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return '';
       return y + '-' + p(mm) + '-' + p(dd);
     }
@@ -586,6 +588,18 @@ window.addEventListener('error', function (e) {
     });
     const iT = col('Analysis Time'), iPN = col('Product Name'), iSN = col('Sample Number'), iSer = col('Instrument Serial Number'),
       iIN = col('Instrument Name'), iLab = col('2Lab No/Job ID'), iCls = col('3LB/LA/RM/FG'), iNm = col('1Sample name'), iTyp = col('Sample Type');
+    // รูปแบบวันที่ของทั้งไฟล์: export จากเครื่อง = "22-10-2026 8:13 AM" (วัน-เดือน) · ไฟล์ที่เปิด/เซฟใน Excel = "11/9/2026 4:12 PM" (เดือน/วัน)
+    // ดูหลักฐานจากทุกแถว (ตัวไหนเกิน 12 = เป็นวัน) · ไม่มีหลักฐาน → ใช้ "/ + AM/PM" = เดือน/วัน
+    const dateOrder = (() => {
+      let md = 0, dm = 0, usLike = 0;
+      table.slice(1).forEach(r => {
+        const t = cellText(r[iT]); const m = t.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.]\d{2,4}/); if (!m) return;
+        if (+m[1] > 12) dm++; if (+m[2] > 12) md++;
+        if (/^\d{1,2}\/\d{1,2}\/\d{4}.*[AP]M/i.test(t)) usLike++;
+      });
+      return md > dm ? 'mdy' : dm > md ? 'dmy' : (usLike ? 'mdy' : 'dmy');
+    })();
+    out.dateOrder = dateOrder;
     table.slice(1).forEach(r => {
       if (iTyp >= 0 && r[iTyp] && !/normal/i.test(String(r[iTyp]))) { out.skipped++; return; }   // ข้าม check sample / reference
       const v = {}, vx = {}; let any = false;
@@ -610,7 +624,7 @@ window.addEventListener('error', function (e) {
         origin: (cfg && cfg.name) || ('NIR ' + serial), k: 'nir:' + serial + ':' + smp, lab: ls ? ls.lab : '', seq: ls ? ls.seq : 0,
         prdKey: num ? 'nir:' + num[1].padStart(2, '0') : 'nir:' + pn.toLowerCase(), prdName: pn,
         prdHint: iNm >= 0 ? String(r[iNm] || '').trim() : '',
-        smp, det: '', d: NIR.parseDate(time),
+        smp, det: '', d: NIR.parseDate(time, dateOrder),
         pla: cfg ? cfg.pla : '', typ: cls === 'FG' ? 'FG' : (cfg ? cfg.typ : ''), eqp: cfg ? cfg.eqp : '', src: cfg ? cfg.src : '',
         inst: serial, instKnown: !!cfg, instName: String(r[iIN] || '').trim(),
         v, vx: Object.keys(vx).length ? vx : undefined,
@@ -1489,6 +1503,7 @@ html.fb .nb-switch button { border-radius: 11px; }
       <input id="bulkPrd" list="dlPrd" placeholder="เปลี่ยน Product เป็น…" style="max-width:170px">
       <button class="btn" id="btnBulkPrd">เปลี่ยน Product แถวที่เลือก</button>
       <button class="btn" id="btnBulkPla">ตั้ง Plant / Eqp…</button>
+      <button class="btn" id="btnFixDates" title="หาแถวที่วันที่ถูกอ่านสลับวัน/เดือน (ไฟล์ที่เซฟจาก Excel แบบ เดือน/วัน/ปี)">🗓️ ตรวจวันที่สลับ</button>
       <select id="bulkSep" style="max-width:160px"><option value="">เปลี่ยน SEP เป็น…</option></select>
       <button class="btn" id="btnBulkSep">เปลี่ยน SEP แถวที่เลือก</button>
       <button class="btn danger" id="btnBulkDel">ลบแถวที่เลือก</button>
@@ -1915,7 +1930,7 @@ dropEl.addEventListener('drop', e => handleFiles([...e.dataTransfer.files]));
 function renderFileList() {
   if (S.mode !== 'file' || !S.fileResults.length) { $('fileList').innerHTML = ''; return; }
   const label = { ilab: 'Smart iLab', mosaic: 'NIR (IQX / Foss)' };
-  $('fileList').innerHTML = S.fileResults.map((r, i) => '<div class="fchip"><b>' + esc(r.file) + '</b><span>' + esc(r.rows[0] ? r.rows[0].origin : label[r.kind]) + ' · ใช้ ' + r.rows.length + ' / ' + r.total + ' แถว' +
+  $('fileList').innerHTML = S.fileResults.map((r, i) => '<div class="fchip"><b>' + esc(r.file) + '</b><span>' + esc(r.rows[0] ? r.rows[0].origin : label[r.kind]) + ' · ใช้ ' + r.rows.length + ' / ' + r.total + ' แถว' + (r.dateOrder ? ' · วันที่แบบ ' + (r.dateOrder === 'mdy' ? 'เดือน/วัน/ปี' : 'วัน/เดือน/ปี') : '') +
     (r.kind === 'ilab' ? ' (ข้าม ' + r.skipped + ' แถวที่ไม่มีค่า NIR)' : r.skipped ? ' (ข้าม ' + r.skipped + ')' : '') + '</span><button class="btn sm" data-rmf="' + i + '">✕</button></div>').join('') +
     '<button class="btn sm" id="btnClearFiles" style="margin-top:6px">ล้างไฟล์ทั้งหมด</button>';
   $('fileList').querySelectorAll('[data-rmf]').forEach(b => b.onclick = () => { S.fileResults.splice(+b.dataset.rmf, 1); if (!S.fileResults.length) clearImport(); else buildFilePreview(); });
@@ -2233,6 +2248,7 @@ function rowIssues(r, pars) {
   if (!r.prd) out.push(['r', 'ไม่รู้จัก product' + (r.prdName ? ': ' + r.prdName : '')]);
   else if (!r.sep) out.push(['a', 'ไม่พบ SEP → เลือก/สร้างในช่อง SEP']);
   else { const st = staleSep(r); if (st) out.push(['r', '🔧 Install ใหม่ ' + dmy(st.date) + ' (' + st.label + ') แต่ SEP ' + r.sep + ' เริ่มใช้ ' + (st.from ? dmy(st.from) : '?') + ' — ก่อน Install → เลือก/สร้าง SEP ชุดใหม่ในช่อง SEP']); }
+  if (dateOutlier(r)) out.push(['r', '🗓️ วันที่ ' + dmy(r.d) + ' ห่างจากแถวอื่นในไฟล์มาก แต่ถ้าสลับเป็น ' + (() => { const [y, m, d] = r.d.split('-'); return d + '/' + m === '' ? '' : m + '/' + d + '/' + y.slice(2); })() + ' จะตรงกับแถวอื่น — เช็กว่าวัน/เดือนสลับไหม (แก้ได้ที่ช่องวันที่)']);
   if (r.prd && r.prdGuess && !r.userPrd) out.push(['b', (r.prdGuess.learned ? '🧠 ' : 'เดาจากรหัส ') + r.prdGuess.rule + (r.prdGuess.code ? ' · ' + r.prdGuess.code : '')]);
   else if (r.userSep && r.sep !== r.autoSep) out.push(['b', 'SEP เลือกเอง']);
   if (r.status !== 'dup' && (!r.pla || !r.eqp)) out.push(['r', 'ไม่มี ' + [!r.pla && 'Plant', !r.eqp && 'Eqp'].filter(Boolean).join(' / ') + ' → ระบบจะถามตอนบันทึก']);
@@ -2251,7 +2267,21 @@ function rowIssues(r, pars) {
   }
   return out;
 }
-const isProblem = r => !r.smp || !r.prd || !!staleSep(r) || (r.status !== 'dup' && (!r.pla || !r.eqp)) || (r.prd && !r.sep) || r.newInst || (r.conflicts && r.conflicts.length) || (r.status !== 'dup' && NIR.PARAM_KEYS.some(p => isOutlier(r, p)));
+// วันที่ห่างจากแถวอื่นในไฟล์เกิน 45 วัน และถ้าสลับวัน/เดือนแล้วกลับเข้ากลุ่ม = น่าจะอ่านวัน/เดือนสลับ
+function dateOutlier(r) {
+  if (!r.d || r.status === 'dup' || r.userDate) return false;
+  const same = S.preview.filter(x => x.origin === r.origin && x.d && x.status !== 'dup').map(x => Date.parse(x.d)).sort((a, b) => a - b);
+  if (same.length < 4) return false;
+  const q = f => same[Math.min(same.length - 1, Math.floor(same.length * f))];
+  if ((q(0.75) - q(0.25)) / 864e5 > 31) return false;                   // ครึ่งกลางของไฟล์กระจายเกินเดือน (เช่น export ย้อนหลัง) → ไม่เช็ก                      // ไฟล์ที่วันที่กระจายหลายเดือน (เช่น export ย้อนหลัง) → ไม่เช็ก
+  const med = same[Math.floor(same.length / 2)];
+  if (Math.abs(Date.parse(r.d) - med) / 864e5 <= 45) return false;
+  const [y, m, d] = r.d.split('-').map(Number);
+  if (d > 12 || d === m) return false;                                   // สลับไม่ได้ = ไม่ใช่อาการวันที่สลับ
+  const sw = Date.parse(y + '-' + String(d).padStart(2, '0') + '-' + String(m).padStart(2, '0'));
+  return Math.abs(sw - med) / 864e5 <= 45;                               // สลับวัน/เดือนแล้วเข้ากลุ่ม = น่าจะสลับ
+}
+const isProblem = r => !r.smp || !r.prd || !!staleSep(r) || dateOutlier(r) || (r.status !== 'dup' && (!r.pla || !r.eqp)) || (r.prd && !r.sep) || r.newInst || (r.conflicts && r.conflicts.length) || (r.status !== 'dup' && NIR.PARAM_KEYS.some(p => isOutlier(r, p)));
 
 function renderPreview(header) {
   const pars = NIR.PARAM_KEYS.filter(p => S.preview.some(r => r.v[p]));
@@ -2790,6 +2820,40 @@ function askPlantEqp(rows) {
     };
   });
 }
+// ── หาแถวที่วันที่ถูกอ่านสลับ (เวลาในชื่อ sample เป็น เดือน/วัน/ปี แต่บันทึกเป็น วัน/เดือน) ─────────────
+function swappedDateRows() {
+  const p2 = x => String(x).padStart(2, '0');
+  return S.rows.map(r => {
+    const m = String(r.smp || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4}) \d{1,2}:\d{2}:\d{2}\s*[AP]M\s*$/i);
+    if (!m) return null;
+    const mo = +m[1], dd = +m[2], y = m[3];
+    if (mo > 12 || dd > 12 || mo === dd) return null;
+    const right = y + '-' + p2(mo) + '-' + p2(dd), wrong = y + '-' + p2(dd) + '-' + p2(mo);
+    return r.d === wrong ? { r, right } : null;   // ตรงกับการอ่านสลับพอดีเท่านั้น (ไม่แตะแถวเก่าจาก Excel ที่กำหนดเดือนเอง)
+  }).filter(Boolean);
+}
+$('btnFixDates').onclick = () => {
+  const list = swappedDateRows();
+  if (!list.length) { toast('ไม่พบแถวที่วันที่สลับ ✓'); return; }
+  let h = '<div class="row" style="align-items:center"><div class="card-title" style="margin:0">🗓️ แถวที่วันที่ถูกอ่านสลับ (' + list.length + ')</div><span class="spacer"></span><button class="btn sm" id="fdX">✕</button></div>' +
+    '<div class="note warn" style="margin:10px 0">เวลาในชื่อ sample เป็นแบบ <b>เดือน/วัน/ปี</b> (ไฟล์ที่เปิด/เซฟใน Excel) แต่ระบบเคยอ่านเป็น วัน/เดือน → แถวไปอยู่ผิดเดือน · กดแก้แล้วระบบย้ายไปเดือนที่ถูก + เลือก SEP ใหม่ตามวันที่ + เก็บวันที่เดิมไว้ในประวัติ</div>' +
+    '<div class="tbl-wrap" style="max-height:360px"><table><thead><tr><th>No.</th><th>Plant</th><th>Product</th><th>Sample</th><th>บันทึกเป็น</th><th>วันที่ถูก</th></tr></thead><tbody>' +
+    list.map(({ r, right }) => '<tr><td class="mono">' + esc(r.no) + '</td><td>' + esc(r.pla) + '</td><td>' + esc(r.prd) + '</td><td style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(r.smp) + '">' + esc(r.smp) + '</td><td class="mono" style="color:var(--red);text-decoration:line-through">' + esc(r.d) + '</td><td class="mono" style="color:var(--blue);font-weight:700">' + esc(right) + '</td></tr>').join('') +
+    '</tbody></table></div><div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn" id="fdCancel">ยกเลิก</button><button class="btn primary" id="fdOk">แก้วันที่ทั้งหมด (' + list.length + ' แถว)</button></div>';
+  const close = modalOpen(h);
+  $('fdX').onclick = close; $('fdCancel').onclick = close;
+  $('fdOk').onclick = async () => {
+    const backup = JSON.stringify(S.rows), months = new Set();
+    list.forEach(({ r, right }) => {
+      months.add(NIR.monthOf(r.d));
+      const sep = NIR.findSep(S.sepDb, NIR.normProduct(r.prd), r.pla, right);
+      if (auditEdit(r, Object.assign({ d: right }, sep ? { sep } : {}))) months.add(NIR.monthOf(right));
+    });
+    close();
+    try { await saveMonths([...months], 'Fix swapped dates (M/D/Y) — ' + list.length + ' rows'); toast('แก้วันที่แล้ว ' + list.length + ' แถว'); refreshAll(); }
+    catch (e) { busy(false); S.rows = JSON.parse(backup); S._learn = null; S._idx = null; alert('ไม่สำเร็จ: ' + e.message); }
+  };
+};
 $('btnBulkPla').onclick = () => {
   if (!dataSel.size) { toast('เลือกแถวก่อน (ติ๊ก "เฉพาะที่ไม่มี Plant / Eqp" เพื่อหาแถวที่ขาด)'); return; }
   const rows = S.rows.filter(r => dataSel.has(String(r.no)));
