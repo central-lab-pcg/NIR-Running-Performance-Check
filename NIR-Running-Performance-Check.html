@@ -218,16 +218,35 @@ window.addEventListener('error', function (e) {
   };
 
   // แถว slim → records แบบ long (รูปแบบเดียวกับที่ Dashboard ใช้เดิม)
+  // เวลาวิเคราะห์จริงสำหรับเรียงจุดในกราฟ: "YYYY-MM-DD HH:MM:SS"
+  // · ใช้วันที่ของแถว + เวลาในชื่อ sample (ถ้ามี) · แถว Excel เดิมที่มีแค่เดือน (วันที่ 01) → อ่านวันที่จากชื่อ sample ที่เดือนตรงกัน
+  NIR.analysisKey = function (r) {
+    const d = r.d || '1900-01-01', p2 = x => String(x).padStart(2, '0');
+    const all = [...String(r.smp || '').matchAll(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AP]M)?/gi)];
+    const m = all[all.length - 1];
+    if (!m) return d + ' 00:00:00';
+    let y = +m[3]; if (y > 2400) y -= 543;
+    let hh = +m[4] % 24; const ap = (m[7] || '').toUpperCase();
+    if (ap === 'PM' && hh < 12) hh += 12; if (ap === 'AM' && hh === 12) hh = 0;
+    const time = p2(hh) + ':' + m[5] + ':' + p2(m[6] || 0);
+    const cands = [[+m[2], +m[1]], [+m[1], +m[2]]]   // [เดือน, วัน] แบบ วัน/เดือน ก่อน แล้ว เดือน/วัน
+      .filter(([mo, dd]) => mo >= 1 && mo <= 12 && dd >= 1 && dd <= 31).map(([mo, dd]) => y + '-' + p2(mo) + '-' + p2(dd));
+    const exact = cands.find(c => c === d);
+    if (exact) return exact + ' ' + time;                                   // วันที่ตรงกับแถว → ใช้เวลาเรียงในวันนั้น
+    if (d.slice(8) === '01') { const sm = cands.find(c => c.slice(0, 7) === d.slice(0, 7)); if (sm) return sm + ' ' + time; }   // แถวที่มีแค่เดือน
+    return d + ' ' + time;                                                  // วันที่ถูกแก้เอง ฯลฯ → ใช้วันที่ของแถว
+  };
   NIR.slimToLong = function (rows, sepDb) {
     const out = [];
     rows.forEach(r => {
       const mon = NIR.isoToMonthSerial(r.d || '1900-01-01');
+      const t = NIR.analysisKey(r);
       Object.keys(r.v || {}).forEach(par => {
         const [wc, nir] = r.v[par];
         if (wc === null || nir === null || wc === undefined || nir === undefined) return;
         const lim = NIR.limits(sepDb, r.sep, par) || {};
         out.push({
-          no: r.no === '' ? '' : String(r.no), mon, pla: r.pla, typ: r.typ, eqp: r.eqp, src: r.src,
+          no: r.no === '' ? '' : String(r.no), mon, t, pla: r.pla, typ: r.typ, eqp: r.eqp, src: r.src,
           sep: r.sep, prd: r.prd, sample: r.smp, par,
           diff: Math.round((wc - nir) * 10000) / 10000, wc, nir,
           u2: lim.u2 ?? null, l2: lim.l2 ?? null, u3: lim.u3 ?? null, l3: lim.l3 ?? null,
@@ -1921,7 +1940,8 @@ async function loadData() {
     const nu = await loadDataNew();
     if (nu) {
       let longRecords = nu.long;
-      longRecords.sort((a,b) => (parseInt(a.no||0) - parseInt(b.no||0)) || (parseInt(a.mon||0) - parseInt(b.mon||0)));
+      // เรียงตามเวลาวิเคราะห์จริง (ลำดับสำคัญต่อกฎ 9 จุด / 2 ใน 3) แล้วค่อย No.
+      longRecords.sort((a,b) => (a.t||'').localeCompare(b.t||'') || (parseInt(a.no||0) - parseInt(b.no||0)));
       RAW = buildLookups(longRecords, PARAMS_DEF);
       RAW.generated_at = nu.generated_at;
       document.getElementById('loadingOverlay').style.display='none';
@@ -2555,16 +2575,9 @@ function buildRawWide() {
   const rows = [...map.values()];
   // เรียงตามเดือน (เก่า → ใหม่) ก่อน แล้วค่อยตาม No. ในเดือนเดียวกัน
   // (แถวที่นำเข้าผ่านเว็บทีหลังได้ No. ใหม่ ถึงจะเป็นเดือนก่อนหน้าก็ต้องอยู่ในเดือนของมัน)
+  // เรียงตามเดือน แล้วตามลำดับเวลาวิเคราะห์จริง (RAW.records เรียงตามเวลาแล้ว · sort แบบ stable คงลำดับนั้นไว้)
   const monOf = r => (typeof r.mon === 'number' && r.mon >= 0) ? r.mon : Infinity;
-  rows.sort((a,b) => {
-    const ma = monOf(a), mb = monOf(b);
-    if(ma !== mb) return ma - mb;
-    const aHas = !!a.no, bHas = !!b.no;
-    if(aHas && bHas) return parseInt(a.no) - parseInt(b.no);
-    if(aHas) return -1;
-    if(bHas) return 1;
-    return (a.sample||'').localeCompare(b.sample||'', undefined, {numeric:true});
-  });
+  rows.sort((a,b) => monOf(a) - monOf(b));
   return rows;
 }
 

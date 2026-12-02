@@ -1503,6 +1503,7 @@ html.fb .nb-switch button { border-radius: 11px; }
       <input id="bulkPrd" list="dlPrd" placeholder="เปลี่ยน Product เป็น…" style="max-width:170px">
       <button class="btn" id="btnBulkPrd">เปลี่ยน Product แถวที่เลือก</button>
       <button class="btn" id="btnBulkPla">ตั้ง Plant / Eqp…</button>
+      <button class="btn" id="btnSwapDM" title="สลับวันกับเดือนของแถวที่ติ๊ก เช่น 2026-09-11 → 2026-11-09">⇄ สลับวัน/เดือน</button>
       <button class="btn" id="btnFixDates" title="หาแถวที่วันที่ถูกอ่านสลับวัน/เดือน (ไฟล์ที่เซฟจาก Excel แบบ เดือน/วัน/ปี)">🗓️ ตรวจวันที่สลับ</button>
       <select id="bulkSep" style="max-width:160px"><option value="">เปลี่ยน SEP เป็น…</option></select>
       <button class="btn" id="btnBulkSep">เปลี่ยน SEP แถวที่เลือก</button>
@@ -2832,6 +2833,29 @@ function swappedDateRows() {
     return r.d === wrong ? { r, right } : null;   // ตรงกับการอ่านสลับพอดีเท่านั้น (ไม่แตะแถวเก่าจาก Excel ที่กำหนดเดือนเอง)
   }).filter(Boolean);
 }
+// สลับวัน/เดือนของแถวที่ติ๊ก (เก็บวันที่เดิมในประวัติ · เลือก SEP ใหม่ตามวันที่)
+$('btnSwapDM').onclick = async () => {
+  if (!dataSel.size) { toast('ติ๊กแถวที่ต้องการสลับวัน/เดือนก่อน'); return; }
+  const rows = S.rows.filter(r => dataSel.has(String(r.no)));
+  const p2 = x => String(x).padStart(2, '0');
+  const plan = [], skip = [];
+  rows.forEach(r => {
+    const [y, m, d] = String(r.d || '').split('-').map(Number);
+    if (!y || d > 12 || d === m) { skip.push(r); return; }
+    plan.push({ r, to: y + '-' + p2(d) + '-' + p2(m) });
+  });
+  if (!plan.length) { toast('แถวที่เลือกสลับไม่ได้ (วันที่เกิน 12 หรือวัน = เดือน)'); return; }
+  const ex = plan.slice(0, 5).map(x => 'No.' + x.r.no + '  ' + x.r.d + ' → ' + x.to).join('\n');
+  if (!confirm('สลับวัน/เดือน ' + plan.length + ' แถว?\n\n' + ex + (plan.length > 5 ? '\n…' : '') + (skip.length ? '\n\nข้าม ' + skip.length + ' แถว (วันที่เกิน 12 หรือวัน = เดือน สลับไม่ได้)' : '') + '\n\nระบบเก็บวันที่เดิมไว้ในประวัติของแถว')) return;
+  const backup = JSON.stringify(S.rows), months = new Set();
+  plan.forEach(({ r, to }) => {
+    months.add(NIR.monthOf(r.d));
+    const sep = NIR.findSep(S.sepDb, NIR.normProduct(r.prd), r.pla, to);
+    if (auditEdit(r, Object.assign({ d: to }, sep ? { sep } : {}))) months.add(NIR.monthOf(to));
+  });
+  try { await saveMonths([...months], 'Swap day/month (' + plan.length + ' rows)'); dataSel.clear(); toast('สลับวัน/เดือนแล้ว ' + plan.length + ' แถว'); refreshAll(); }
+  catch (e) { busy(false); S.rows = JSON.parse(backup); S._learn = null; S._idx = null; alert('ไม่สำเร็จ: ' + e.message); }
+};
 $('btnFixDates').onclick = () => {
   const list = swappedDateRows();
   if (!list.length) { toast('ไม่พบแถวที่วันที่สลับ ✓'); return; }
