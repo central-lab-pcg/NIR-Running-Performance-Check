@@ -388,6 +388,14 @@ window.addEventListener('error', function (e) {
     }
     return out.join(' ');
   };
+  // ชื่อ Product จากช่อง Product Name เช่น "01 Dog Mix 2 - บด" → Dog Mix2 · "04 Cat FG B C Kibble - ไม่บด" → Cat Kibbles
+  NIR.productFromName = function (pn) {
+    const t = String(pn || '').toLowerCase();
+    const sp = /\bcat\b/.test(t) ? 'cat' : /\bdog\b/.test(t) ? 'dog' : /horse/.test(t) ? 'horse' : /bird/.test(t) ? 'bird' : /rodent/.test(t) ? 'rodent' : /aqua|fish|shrimp/.test(t) ? 'aqua' : '';
+    if (!sp) return '';
+    const fam = NIR.PRODUCT_FAMILIES[sp];
+    return /mix\s*-?\s*2|\bmix\b/.test(t) ? fam[1] : fam[0];
+  };
   NIR.guessProduct = function (text) {
     let { code, mix, word } = NIR.extractProductCode(text);
     if (!code && word) ({ code, mix } = NIR.extractProductCode(String(text).replace(/^[^A-Za-z]*[A-Za-z]+[\s_\-]*/, '')));   // "DO_18ECA" → 18ECA
@@ -632,13 +640,16 @@ window.addEventListener('error', function (e) {
       const labId = iLab >= 0 ? String(r[iLab] || '').trim() : '';
       const ls = splitLabSeq(labId);
       const sn = String(r[iSN] || '').trim();
-      const smp = ((labId || sn) + ' ' + time).trim();
       const pn = String(r[iPN] || '').trim();
       const num = pn.match(/^(\d{1,3})\s/);
+      // Rayong FG: Product = ชื่อในช่อง Product Name (เลขนำหน้าคนละชุดกับเครื่อง 169) · Sample = Sample Number (E) + Analysis Time (A)
+      const rayFG = !!(cfg && cfg.pla === 'Rayong' && cfg.typ === 'FG');
+      const smp = ((rayFG ? sn : (labId || sn)) + ' ' + time).trim();
       const cls = iCls >= 0 ? String(r[iCls] || '').toUpperCase() : '';
       out.rows.push({
         origin: (cfg && cfg.name) || ('NIR ' + serial), k: 'nir:' + serial + ':' + smp, lab: ls ? ls.lab : '', seq: ls ? ls.seq : 0,
-        prdKey: num ? 'nir:' + num[1].padStart(2, '0') : 'nir:' + pn.toLowerCase(), prdName: pn,
+        prdKey: rayFG ? 'nir:' + serial + ':' + pn.toLowerCase().replace(/\s+/g, ' ') : num ? 'nir:' + num[1].padStart(2, '0') : 'nir:' + pn.toLowerCase(), prdName: pn,
+        pnProduct: rayFG ? NIR.productFromName(pn) : '',
         prdHint: iNm >= 0 ? String(r[iNm] || '').trim() : '',
         smp, det: '', d: NIR.parseDate(time, dateOrder),
         pla: cfg ? cfg.pla : '', typ: cls === 'FG' ? 'FG' : (cfg ? cfg.typ : ''), eqp: cfg ? cfg.eqp : '', src: cfg ? cfg.src : '',
@@ -2010,7 +2021,8 @@ function buildFilePreview() {
     if (r.origin !== 'Smart iLab' && !r.instKnown) {
       r.newInst = true; r.pla = D.pla; r.typ = r.typ || D.typ; r.eqp = D.eqp; r.src = D.src;
     }
-    r.prd = NIR.resolveProduct(db, r.prdKey, r.prdHint) || NIR.resolveProduct(db, '', r.prdName);
+    r.prd = NIR.resolveProduct(db, r.prdKey, r.prdHint) || (r.pnProduct ? '' : NIR.resolveProduct(db, '', r.prdName));
+    if (!r.prd && r.pnProduct) { r.prd = r.pnProduct; r.prdGuess = { prd: r.pnProduct, rule: 'Product Name: ' + r.prdName, code: '', byName: true }; }
     if (!r.prd) {   // ชื่อตรงตัวไม่เจอ → เดาจากรูปแบบรหัส (อาหารสัตว์สำเร็จรูป)
       const g = NIR.guessProductAny([r.prdHint, r.prdName, r.smp, r.det], productLearner(), r.typ);
       if (g) { r.prd = g.prd; r.prdGuess = g; }
@@ -2036,15 +2048,25 @@ function defaultsVals() {
 
 // ── หาแถวเดิมในระบบ (กันซ้ำ / อัปเดตค่าที่ตามมาทีหลัง) ─────────────────────
 const nrm = s => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+// Plant + รหัสตัวอย่าง (คำแรก) + เวลาวิเคราะห์ถึงวินาที — ใช้จับแถวเดียวกันที่ชื่อเขียนต่างกัน
+// เช่น Excel "1D25111N FP12-5181;08:51 04-08-2026 9:44:47 AM" = ไฟล์เครื่อง "1D25111N 04-08-2026 9:44:47 AM"
+function timeKey(r) {
+  const s = String(r.smp || '');
+  const all = [...s.matchAll(/(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4})\s+(\d{1,2}:\d{2}:\d{2})\s*([AP]M)?/gi)];
+  const m = all[all.length - 1]; if (!m) return '';
+  const code = s.trim().split(/\s+/)[0].toUpperCase();
+  return nrm(r.pla) + '|' + code + '|' + m[1] + ' ' + m[2] + ' ' + (m[3] || '').toUpperCase();
+}
 function existingIndex() {
   if (S._idx && S._idxN === S.rows.length && S._idxRows === S.rows) return S._idx;
-  const byK = new Map(), bySmp = new Map(), byLab = new Map();
+  const byK = new Map(), bySmp = new Map(), byLab = new Map(), byTime = new Map();
   S.rows.forEach(r => {
     if (r.k) byK.set(r.k, r);
+    const tk = timeKey(r); if (tk) { if (!byTime.has(tk)) byTime.set(tk, []); byTime.get(tk).push(r); }
     bySmp.set(nrm(r.smp) + '|' + nrm(r.eqp) + '|' + nrm(r.pla), r);
     if (r.lab) { if (!byLab.has(r.lab)) byLab.set(r.lab, []); byLab.get(r.lab).push(r); }
   });
-  S._idx = { byK, bySmp, byLab }; S._idxN = S.rows.length; S._idxRows = S.rows;
+  S._idx = { byK, bySmp, byLab, byTime }; S._idxN = S.rows.length; S._idxRows = S.rows;
   return S._idx;
 }
 function findExisting(r) {
@@ -2052,6 +2074,11 @@ function findExisting(r) {
   if (r.k && I.byK.has(r.k)) return I.byK.get(r.k);
   const s = I.bySmp.get(nrm(r.smp) + '|' + nrm(r.eqp) + '|' + nrm(r.pla));
   if (s && (!r.prd || !s.prd || NIR.normProduct(s.prd) === NIR.normProduct(r.prd))) return s;
+  const tk = timeKey(r);
+  if (tk && I.byTime.has(tk)) {   // ชื่อเขียนต่างกันแต่ Plant + รหัส + เวลาวิเคราะห์ตรงกัน (ค่า NIR ที่มีทั้งคู่ต้องตรงกัน)
+    const c = I.byTime.get(tk).filter(h => Object.keys(r.v).every(p => !h.v[p] || h.v[p][1] === null || r.v[p][1] === null || Math.abs(h.v[p][1] - r.v[p][1]) < 1e-6));
+    if (c.length === 1) return c[0];
+  }
   if (r.origin === 'Smart iLab' && r.lab) {     // ข้อมูลเก่าจาก Excel ไม่มี Seq → เทียบจากค่า NIR ที่ตรงกัน
     const pars = Object.keys(r.v);
     const need = Math.min(2, pars.length);
@@ -2291,7 +2318,7 @@ function rowIssues(r, pars) {
   else if (!r.sep) out.push(['a', 'ไม่พบ SEP → เลือก/สร้างในช่อง SEP']);
   else { const st = staleSep(r); if (st) out.push(['r', '🔧 Install ใหม่ ' + dmy(st.date) + ' (' + st.label + ') แต่ SEP ' + r.sep + ' เริ่มใช้ ' + (st.from ? dmy(st.from) : '?') + ' — ก่อน Install → เลือก/สร้าง SEP ชุดใหม่ในช่อง SEP']); }
   if (dateOutlier(r)) out.push(['r', '🗓️ วันที่ ' + dmy(r.d) + ' ห่างจากแถวอื่นในไฟล์มาก แต่ถ้าสลับเป็น ' + (() => { const [y, m, d] = r.d.split('-'); return d + '/' + m === '' ? '' : m + '/' + d + '/' + y.slice(2); })() + ' จะตรงกับแถวอื่น — เช็กว่าวัน/เดือนสลับไหม (แก้ได้ที่ช่องวันที่)']);
-  if (r.prd && r.prdGuess && !r.userPrd) out.push(['b', (r.prdGuess.learned ? '🧠 ' : 'เดาจากรหัส ') + r.prdGuess.rule + (r.prdGuess.code ? ' · ' + r.prdGuess.code : '')]);
+  if (r.prd && r.prdGuess && !r.userPrd) out.push(['b', (r.prdGuess.byName ? '📋 จาก ' : r.prdGuess.learned ? '🧠 ' : 'เดาจากรหัส ') + r.prdGuess.rule + (r.prdGuess.code ? ' · ' + r.prdGuess.code : '')]);
   else if (r.userSep && r.sep !== r.autoSep) out.push(['b', 'SEP เลือกเอง']);
   if (r.status !== 'dup' && (!r.pla || !r.eqp)) out.push(['r', 'ไม่มี ' + [!r.pla && 'Plant', !r.eqp && 'Eqp'].filter(Boolean).join(' / ') + ' → ระบบจะถามตอนบันทึก']);
   if (r.newInst) out.push(['a', 'เครื่องใหม่ ' + (r.instName || r.inst) + ' → ใช้ค่าเริ่มต้น']);
