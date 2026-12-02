@@ -2280,6 +2280,19 @@ function installFor(r) {
   return S.installs.filter(i => i.date <= r.d && machineMatch(i.label, r) && biasPrdMatch(r.prd, i.prd))
     .sort((a, b) => b.date.localeCompare(a.date))[0] || null;
 }
+// วันมีผลของ SEP ใหม่ = วัน Install ล่าสุดในหน้า Install & Bias ของ Product นี้ (plant ที่เลือก)
+// ใช้เฉพาะ Install ที่ยังไม่มี SEP เริ่มใช้ตั้งแต่วันนั้น · ไม่เจอ = วันนี้
+function biasEffDate(prd, plas) {
+  const today = NIR.todayISO(), p = NIR.normProduct(prd);
+  const all = (plas || []).includes('*');
+  const ins = (S.installs || []).filter(i => {
+    const m = BIAS_LABELS[i.label]; if (!m || i.date > today || !biasPrdMatch(prd, i.prd)) return false;
+    if (!all && !plas.some(pl => String(pl).toLowerCase() === String(m.pla).toLowerCase())) return false;
+    const lastFrom = (S.sepDb.rules || []).filter(x => x.prd === p && (x.pla === m.pla || x.pla === '*')).map(x => x.from).sort().pop() || '';
+    return !lastFrom || lastFrom < i.date;
+  }).sort((a, b) => b.date.localeCompare(a.date))[0];
+  return ins ? { date: ins.date, label: ins.label } : { date: today, label: '' };
+}
 // วันเริ่มใช้ของ SEP ที่เลือก (ตามกฎ Product+Plant) · ไม่มีกฎ = ''
 function sepFrom(r) {
   const p = NIR.normProduct(r.prd);
@@ -2306,7 +2319,7 @@ function gotoNewSep(r) {
   const has = Object.values(S.sepDb.sets).some(x => x.prd === r.prd);
   const pars = NIR.PARAM_KEYS.filter(p => S.preview.some(x => x.prd === r.prd && x.v[p]));
   const st = staleSep(r);
-  renderPDetail(r.prd, { kind: 'eqa', newPrd: !has, pla: r.pla, fromDate: st ? st.date.slice(0, 7) + '-01' : r.d, pars,
+  renderPDetail(r.prd, { kind: 'eqa', newPrd: !has, pla: r.pla, fromDate: st ? st.date : r.d, fromSrc: st ? st.label : '', pars,
     newCode: has ? undefined : r.prd.replace(/[^A-Za-z0-9]/g, '').slice(0, 6).toUpperCase() + '1' });
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -2570,7 +2583,7 @@ function eqaForm(prd, mode, plants, cur, latest) {
   } else {
     h += '<div class="card-title">อัปเดต EQA — สร้าง SEP เวอร์ชันใหม่</div><div class="grid" style="margin-bottom:10px">' +
       '<div class="f"><label>รหัสใหม่</label><input id="eqCode" value="' + esc(mode.newCode || (latest ? nextCode(latest) : prd.replace(/[^A-Za-z0-9]/g, '').slice(0, 6).toUpperCase() + '1')) + '"></div>' +
-      '<div class="f"><label>มีผลตั้งแต่วันที่</label><input id="eqFrom" type="date" value="' + (mode.fromDate || NIR.todayISO()) + '"></div>' +
+      '<input id="eqFrom" type="hidden" value="' + (mode.fromDate || NIR.todayISO()) + '"><div class="f"><label>เริ่มใช้</label><div id="eqFromTxt" style="font-size:12px;padding-top:6px;color:var(--txt2)"></div></div>' +   // ซ่อนไว้ — ใช้วันนี้ (หรือวันของตัวอย่างที่รอ SEP) อัตโนมัติ
       '<div class="f" style="grid-column:span 2"><label>ใช้กับ plant</label><div class="row" style="gap:10px;padding-top:4px">' +
       uniq(plants.concat(mode.newPrd ? ['*'] : []).concat(mode.pla ? [mode.pla] : [])).map(pl => '<label class="row" style="gap:4px;font-size:12px"><input type="checkbox" class="eqPl" value="' + esc(pl) + '" style="width:auto"' + ((mode.pla ? pl === mode.pla || pl === '*' : (!latest || cur[pl] === latest || pl === '*')) ? ' checked' : '') + '>' + esc(pl === '*' ? 'ทุก plant' : pl) + (cur[pl] ? ' <span class="mono" style="color:var(--txt3)">(' + esc(cur[pl]) + ')</span>' : '') + '</label>').join('') +
       '</div></div><div class="f" style="grid-column:1/-1"><label>หมายเหตุ</label><input id="eqNote" placeholder="เช่น EQA รอบ 2/2026"></div></div>';
@@ -2586,6 +2599,14 @@ function eqaForm(prd, mode, plants, cur, latest) {
 function bindEqaForm(prd, mode, plants, cur, latest) {
   const db = S.sepDb;
   $('eqCancel').onclick = () => renderPDetail(prd);
+  const setFrom = () => {
+    if (!$('eqFrom')) return;
+    let d = mode.fromDate, src = mode.fromSrc || '';
+    if (!d) { const pls = [...document.querySelectorAll('.eqPl:checked')].map(i => i.value); const b = biasEffDate(prd, pls); d = b.date; src = b.label; }
+    $('eqFrom').value = d;
+    $('eqFromTxt').innerHTML = '<b>' + dmy(d) + '</b> ' + (src ? '· ตามวัน Install ใน Install &amp; Bias (' + esc(src) + ')' : mode.fromDate ? '· ตามวันที่ตัวอย่าง' : '· วันนี้ (ไม่พบ Install ใหม่ใน Install &amp; Bias)');
+  };
+  document.querySelectorAll('.eqPl').forEach(i => i.addEventListener('change', setFrom)); setFrom();
   const lbl = () => { if ($('eqCodeLbl')) $('eqCodeLbl').textContent = $('eqCode').value; };
   if ($('eqCode')) { $('eqCode').oninput = lbl; lbl(); }
   $('eqUnit').onchange = () => {
