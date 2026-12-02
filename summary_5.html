@@ -3499,7 +3499,10 @@ async function openChartModal(el){
 
   const monLabels=_cmAll.map(r=>{if(!r.mon)return'';const d=new Date((parseInt(r.mon)-25569)*86400*1000);return d.toLocaleDateString('en-GB',{month:'short',year:'2-digit'});});
   const uniqMons=[...new Set(monLabels)];
-  document.getElementById('cmTitle').textContent='📊 '+det.par;
+  // ชื่อ Product + เงื่อนไขที่กรองอยู่ (Plant / Type / Equipment / Source) — กดมาแล้วรู้ว่าเป็นกราฟของอะไร
+  const _fv=id=>{const e=document.getElementById(id);return e&&e.value&&e.value!=='All'?e.value:'';};
+  const _ctx=[_fv('fPlant'),_fv('fType'),_fv('fEquip'),_fv('fSource')].filter(Boolean).join(' · ');
+  document.getElementById('cmTitle').textContent='📊 '+(_cmCurrentPrd?_cmCurrentPrd+' — ':'')+det.par+(_ctx?'  ('+_ctx+')':'');
   document.getElementById('cmSub').textContent='ช่วง: '+uniqMons.join(' → ')+' (5 เดือนล่าสุด)  |  คลิกจุดเพื่อเลือก Bias';
   document.getElementById('cmN').textContent=det.n;
   const b=det.bias;
