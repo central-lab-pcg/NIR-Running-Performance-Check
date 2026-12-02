@@ -194,12 +194,19 @@ window.addEventListener('error', function (e) {
   };
 
   // ── หา SEP อัตโนมัติ: Product + Plant + วันที่ ──────────────────────────────
-  NIR.findSep = function (sepDb, prd, pla, date) {
+  // mch = {eqp, src} ของเครื่อง → กฎที่ระบุเครื่อง (ติดตั้งแยกเครื่อง) ใช้กับเครื่องนั้นเท่านั้น · กฎไม่ระบุเครื่อง = ทุกเครื่องใน plant
+  NIR.ruleFits = function (rule, mch) {
+    const eq = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+    if (rule.eqp && !(mch && eq(rule.eqp, mch.eqp))) return false;
+    if (rule.src && !(mch && eq(rule.src, mch.src))) return false;
+    return true;
+  };
+  NIR.findSep = function (sepDb, prd, pla, date, mch) {
     if (!sepDb || !prd) return '';
     const p = NIR.normProduct(prd);
     date = date || NIR.todayISO();
     const pick = plant => sepDb.rules
-      .filter(r => r.prd === p && r.pla === plant && r.from <= date)
+      .filter(r => r.prd === p && r.pla === plant && r.from <= date && NIR.ruleFits(r, mch))
       .sort((a, b) => b.from.localeCompare(a.from))[0];
     let r = pick(pla) || pick('*');
     if (!r) {   // ไม่มีกฎของ plant นี้ → ใช้ SEP ล่าสุดของ product นี้จาก plant ไหนก็ได้
@@ -2120,7 +2127,7 @@ function finalizeRow(r, prev) {
   NIR.applyProductParams(r);   // เช่น Goat Milk: FAT → AH
   if (r.instTyp === undefined) r.instTyp = r.typ || '';
   if (!r.userTyp) { const t = r.prd && productTypes()[NIR.normProduct(r.prd)]; r.typ = t || r.instTyp; r.typAuto = !!t && t !== r.instTyp; }
-  r.autoSep = NIR.findSep(S.sepDb, r.prd, r.pla, r.d);
+  r.autoSep = NIR.findSep(S.sepDb, r.prd, r.pla, r.d, r);
   if (!r.userSep) r.sep = r.autoSep;
   r.match = findExisting(r);
   if (r.match) { r.changes = changedParams(r.match, r); r.conflicts = conflictParams(r.match, r); r.status = r.changes.length ? 'update' : 'dup'; }
@@ -2280,23 +2287,25 @@ function installFor(r) {
   return S.installs.filter(i => i.date <= r.d && machineMatch(i.label, r) && biasPrdMatch(r.prd, i.prd))
     .sort((a, b) => b.date.localeCompare(a.date))[0] || null;
 }
-// วันมีผลของ SEP ใหม่ = วัน Install ล่าสุดในหน้า Install & Bias ของ Product นี้ (plant ที่เลือก)
-// ใช้เฉพาะ Install ที่ยังไม่มี SEP เริ่มใช้ตั้งแต่วันนั้น · ไม่เจอ = วันนี้
-function biasEffDate(prd, plas) {
-  const today = NIR.todayISO(), p = NIR.normProduct(prd);
-  const all = (plas || []).includes('*');
-  const ins = (S.installs || []).filter(i => {
-    const m = BIAS_LABELS[i.label]; if (!m || i.date > today || !biasPrdMatch(prd, i.prd)) return false;
-    if (!all && !plas.some(pl => String(pl).toLowerCase() === String(m.pla).toLowerCase())) return false;
-    const lastFrom = (S.sepDb.rules || []).filter(x => x.prd === p && (x.pla === m.pla || x.pla === '*')).map(x => x.from).sort().pop() || '';
-    return !lastFrom || lastFrom < i.date;
-  }).sort((a, b) => b.date.localeCompare(a.date))[0];
-  return ins ? { date: ins.date, label: ins.label } : { date: today, label: '' };
+// วันมีผลของ SEP ใหม่ แยกตามเครื่อง: Install ล่าสุดของแต่ละเครื่อง (หน้า Install & Bias) ที่ยังไม่มี SEP เริ่มใช้ตั้งแต่วันนั้น
+// คืน [{pla, eqp, src, date, label}] · plant ที่ไม่มี Install ใหม่ → ไม่อยู่ในรายการ (ใช้วันนี้ทั้ง plant)
+function biasPending(prd, plas) {
+  const today = NIR.todayISO(), p = NIR.normProduct(prd), all = (plas || []).includes('*');
+  const best = {};
+  (S.installs || []).forEach(i => {
+    const m = BIAS_LABELS[i.label]; if (!m || i.date > today || !biasPrdMatch(prd, i.prd)) return;
+    if (!all && !plas.some(pl => String(pl).toLowerCase() === String(m.pla).toLowerCase())) return;
+    if (!best[i.label] || best[i.label].date < i.date) best[i.label] = { pla: m.pla, eqp: m.eqp || '', src: m.src || '', date: i.date, label: i.label };
+  });
+  return Object.values(best).filter(x => {
+    const lastFrom = (S.sepDb.rules || []).filter(r => r.prd === p && (r.pla === x.pla || r.pla === '*') && NIR.ruleFits(r, x)).map(r => r.from).sort().pop() || '';
+    return !lastFrom || lastFrom < x.date;
+  }).sort((a, b) => (a.pla + a.eqp + a.src).localeCompare(b.pla + b.eqp + b.src));
 }
 // วันเริ่มใช้ของ SEP ที่เลือก (ตามกฎ Product+Plant) · ไม่มีกฎ = ''
 function sepFrom(r) {
   const p = NIR.normProduct(r.prd);
-  const rule = (S.sepDb.rules || []).filter(x => x.sep === r.sep && x.prd === p && (x.pla === r.pla || x.pla === '*')).sort((a, b) => b.from.localeCompare(a.from))[0];
+  const rule = (S.sepDb.rules || []).filter(x => x.sep === r.sep && x.prd === p && (x.pla === r.pla || x.pla === '*') && NIR.ruleFits(x, r)).sort((a, b) => b.from.localeCompare(a.from))[0];
   return rule ? rule.from : '';
 }
 // เตือนเฉพาะ Install ที่ "เพิ่งเกิด" (ภายใน 1 เดือนก่อนวันที่ตัวอย่าง) แล้ว SEP ยังเป็นชุดของเดือนก่อน Install
@@ -2319,7 +2328,7 @@ function gotoNewSep(r) {
   const has = Object.values(S.sepDb.sets).some(x => x.prd === r.prd);
   const pars = NIR.PARAM_KEYS.filter(p => S.preview.some(x => x.prd === r.prd && x.v[p]));
   const st = staleSep(r);
-  renderPDetail(r.prd, { kind: 'eqa', newPrd: !has, pla: r.pla, fromDate: st ? st.date : r.d, fromSrc: st ? st.label : '', pars,
+  renderPDetail(r.prd, { kind: 'eqa', newPrd: !has, pla: r.pla, fromDate: st ? st.date : r.d, fromSrc: st ? st.label : '', mch: st ? { eqp: (BIAS_LABELS[st.label] || {}).eqp || '', src: (BIAS_LABELS[st.label] || {}).src || '' } : null, pars,
     newCode: has ? undefined : r.prd.replace(/[^A-Za-z0-9]/g, '').slice(0, 6).toUpperCase() + '1' });
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -2559,7 +2568,7 @@ function renderPDetail(prd, mode) {
     const rs = rules.filter(r => r.sep === c).sort((a, b) => a.from.localeCompare(b.from));
     h += '<div class="verbox' + (curCodes.has(c) ? ' cur' : '') + '"><div class="row"><b class="mono" style="font-size:14px">' + esc(c) + '</b>' +
       (curCodes.has(c) ? '<span class="badge g">ใช้อยู่</span>' : '<span class="badge" style="background:var(--grey-bg);color:var(--txt3)">เวอร์ชันเก่า</span>') +
-      '<span style="font-size:11px;color:var(--txt3)">' + (rs.map(r => esc(r.pla === '*' ? 'ทุก plant' : r.pla) + ' ตั้งแต่ ' + esc(r.from)).join(' · ') || 'ไม่มีกฎ') + ' · ใช้กับ ' + usage(c) + ' แถว</span>' +
+      '<span style="font-size:11px;color:var(--txt3)">' + (rs.map(r => esc(r.pla === '*' ? 'ทุก plant' : r.pla) + (r.eqp ? ' ' + esc(r.eqp) : '') + (r.src ? ' ' + esc(r.src) : '') + ' ตั้งแต่ ' + esc(r.from)).join(' · ') || 'ไม่มีกฎ') + ' · ใช้กับ ' + usage(c) + ' แถว</span>' +
       (s.note ? '<span style="font-size:11px;color:var(--txt3)">· ' + esc(s.note) + '</span>' : '') +
       '<span class="spacer"></span><button class="btn sm" data-edit="' + esc(c) + '">แก้ค่า</button></div>' +
       '<div class="vals">' + NIR.PARAM_KEYS.filter(p => s.sep[p] !== undefined).map(p => '<div class="val"><div class="k">' + esc(p) + '</div><div class="v">' + s.sep[p] + ' <small>2SEP ' + +(2 * s.sep[p]).toFixed(6) + '</small></div></div>').join('') + '</div></div>';
@@ -2599,12 +2608,24 @@ function eqaForm(prd, mode, plants, cur, latest) {
 function bindEqaForm(prd, mode, plants, cur, latest) {
   const db = S.sepDb;
   $('eqCancel').onclick = () => renderPDetail(prd);
+  // แผนกฎที่จะสร้าง: [{pla, eqp, src, from, why}] — แต่ละเครื่องใช้วัน Install ของตัวเอง
+  const plan = () => {
+    const pls = [...document.querySelectorAll('.eqPl:checked')].map(i => i.value);
+    if (mode.fromDate) return pls.map(pl => Object.assign({ pla: pl, from: mode.fromDate, why: mode.fromSrc ? 'Install ' + mode.fromSrc : 'วันที่ตัวอย่าง' },
+      pl === mode.pla && mode.mch ? mode.mch : { eqp: '', src: '' }));
+    const pend = biasPending(prd, pls), out = [];
+    pls.forEach(pl => {
+      const mine = pend.filter(x => pl === '*' || String(x.pla).toLowerCase() === String(pl).toLowerCase());
+      if (!mine.length) { out.push({ pla: pl, eqp: '', src: '', from: NIR.todayISO(), why: 'วันนี้ (ไม่มี Install ใหม่)' }); return; }
+      mine.forEach(x => out.push({ pla: pl === '*' ? x.pla : pl, eqp: x.eqp, src: x.src, from: x.date, why: 'Install ' + x.label }));
+    });
+    return out;
+  };
   const setFrom = () => {
     if (!$('eqFrom')) return;
-    let d = mode.fromDate, src = mode.fromSrc || '';
-    if (!d) { const pls = [...document.querySelectorAll('.eqPl:checked')].map(i => i.value); const b = biasEffDate(prd, pls); d = b.date; src = b.label; }
-    $('eqFrom').value = d;
-    $('eqFromTxt').innerHTML = '<b>' + dmy(d) + '</b> ' + (src ? '· ตามวัน Install ใน Install &amp; Bias (' + esc(src) + ')' : mode.fromDate ? '· ตามวันที่ตัวอย่าง' : '· วันนี้ (ไม่พบ Install ใหม่ใน Install &amp; Bias)');
+    const pl = plan();
+    $('eqFrom').value = pl.length ? pl.map(x => x.from).sort()[0] : '';
+    $('eqFromTxt').innerHTML = pl.map(x => '<div><b>' + esc(x.pla === '*' ? 'ทุก plant' : x.pla) + (x.eqp ? ' ' + esc(x.eqp) : '') + (x.src ? ' ' + esc(x.src) : '') + '</b> → ' + dmy(x.from) + ' <span style="color:var(--txt3)">· ' + esc(x.why) + '</span></div>').join('') || '—';
   };
   document.querySelectorAll('.eqPl').forEach(i => i.addEventListener('change', setFrom)); setFrom();
   const lbl = () => { if ($('eqCodeLbl')) $('eqCodeLbl').textContent = $('eqCode').value; };
@@ -2645,9 +2666,10 @@ function bindEqaForm(prd, mode, plants, cur, latest) {
       if (!from) { toast('ใส่วันที่มีผล'); return; }
       if (!pls.length) { toast('เลือกอย่างน้อย 1 plant'); return; }
       db.sets[code] = { prd, sep, note: $('eqNote').value.trim() || ('EQA ' + from) };
-      pls.forEach(pl => {
-        db.rules = db.rules.filter(r => !(r.prd === prd && r.pla === pl && r.from === from));
-        db.rules.push({ prd, pla: pl, sep: code, from });
+      plan().forEach(x => {
+        db.rules = db.rules.filter(r => !(r.prd === prd && r.pla === x.pla && r.from === x.from && (r.eqp || '') === x.eqp && (r.src || '') === x.src));
+        const rule = { prd, pla: x.pla, sep: code, from: x.from }; if (x.eqp) rule.eqp = x.eqp; if (x.src) rule.src = x.src;
+        db.rules.push(rule);
       });
       db.rules.sort((a, b) => (a.prd + a.pla + a.from).localeCompare(b.prd + b.pla + b.from));
     }
@@ -2819,7 +2841,7 @@ function openEdit(no) {
       toast('SEP ' + F('sep').value + ' เป็นของ ' + sp + ' → เปลี่ยน Product ให้ตรงกันแล้ว');
     }
   };
-  const autoSep = () => { const c = NIR.findSep(S.sepDb, NIR.normProduct(F('prd').value.trim()), F('pla').value.trim(), F('d').value); if (c) F('sep').value = c; return c; };
+  const autoSep = () => { const c = NIR.findSep(S.sepDb, NIR.normProduct(F('prd').value.trim()), F('pla').value.trim(), F('d').value, { eqp: F('eqp').value, src: F('src').value }); if (c) F('sep').value = c; return c; };
   ['prd', 'pla', 'd'].forEach(k => F(k).addEventListener('change', () => { if (!sepTouched) autoSep(); }));
   F('prd').addEventListener('change', () => { const t = productTypes()[NIR.normProduct(F('prd').value.trim())]; if (t && t !== F('typ').value.trim()) { F('typ').value = t; F('typ').classList.toggle('chg', t !== String(r.typ ?? '')); } });
   $('edAuto').onclick = e => { e.preventDefault(); if (!autoSep()) toast('ไม่พบ SEP ของ Product นี้'); };
@@ -2876,7 +2898,7 @@ $('btnBulkPrd').onclick = async () => {
   const backup = JSON.stringify(S.rows), months = new Set(); let noSep = 0;
   S.rows.forEach(r => {
     if (!dataSel.has(String(r.no))) return;
-    const sep = NIR.findSep(S.sepDb, prd, r.pla, r.d);
+    const sep = NIR.findSep(S.sepDb, prd, r.pla, r.d, r);
     if (!sep) noSep++;
     const typ = productTypes()[prd];
     if (auditEdit(r, Object.assign({ prd, sep: sep || r.sep }, typ ? { typ } : {}))) months.add(NIR.monthOf(r.d));
@@ -2965,7 +2987,7 @@ $('btnSwapDM').onclick = async () => {
   const backup = JSON.stringify(S.rows), months = new Set();
   plan.forEach(({ r, to }) => {
     months.add(NIR.monthOf(r.d));
-    const sep = NIR.findSep(S.sepDb, NIR.normProduct(r.prd), r.pla, to);
+    const sep = NIR.findSep(S.sepDb, NIR.normProduct(r.prd), r.pla, to, r);
     if (auditEdit(r, Object.assign({ d: to }, sep ? { sep } : {}))) months.add(NIR.monthOf(to));
   });
   try { await saveMonths([...months], 'Swap day/month (' + plan.length + ' rows)'); dataSel.clear(); toast('สลับวัน/เดือนแล้ว ' + plan.length + ' แถว'); refreshAll(); }
@@ -2985,7 +3007,7 @@ $('btnFixDates').onclick = () => {
     const backup = JSON.stringify(S.rows), months = new Set();
     list.forEach(({ r, right }) => {
       months.add(NIR.monthOf(r.d));
-      const sep = NIR.findSep(S.sepDb, NIR.normProduct(r.prd), r.pla, right);
+      const sep = NIR.findSep(S.sepDb, NIR.normProduct(r.prd), r.pla, right, r);
       if (auditEdit(r, Object.assign({ d: right }, sep ? { sep } : {}))) months.add(NIR.monthOf(right));
     });
     close();
@@ -3009,7 +3031,7 @@ $('btnBulkPla').onclick = () => {
     const backup = JSON.stringify(S.rows), months = new Set();
     rows.forEach(r => {
       const ch = Object.assign({}, v);
-      if (v.pla) { const sep = NIR.findSep(S.sepDb, NIR.normProduct(r.prd), v.pla, r.d); if (sep) ch.sep = sep; }
+      if (v.pla) { const sep = NIR.findSep(S.sepDb, NIR.normProduct(r.prd), v.pla, r.d, { eqp: v.eqp || r.eqp, src: v.src || r.src }); if (sep) ch.sep = sep; }
       if (auditEdit(r, ch)) months.add(NIR.monthOf(r.d));
     });
     close();
@@ -3262,7 +3284,7 @@ async function runMerge(jsons) {
     });
     plan.add.forEach(x => {
       const r = Object.assign({}, x, { no: ++maxNo, added: stamp, from: 'data.json' });
-      if (!r.sep || !S.sepDb.sets[r.sep]) r.sep = NIR.findSep(S.sepDb, NIR.normProduct(r.prd), r.pla, r.d) || r.sep;
+      if (!r.sep || !S.sepDb.sets[r.sep]) r.sep = NIR.findSep(S.sepDb, NIR.normProduct(r.prd), r.pla, r.d, r) || r.sep;
       S.rows.push(r); months.add(NIR.monthOf(r.d));
     });
     S._learn = null; S._idx = null;
