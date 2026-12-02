@@ -1633,6 +1633,8 @@ async function loadState() {
   const noData = () => { const e = new Error('NO_DATA'); e.noData = true; return e; };
   let sepDb, index, files;
   if (gh) {
+    // จำเวอร์ชัน (sha) ของไฟล์ตอนเปิดหน้า → ตอนบันทึกถ้าไฟล์บน GitHub ถูกเปลี่ยนไปแล้ว (มีคนบันทึกจากที่อื่น) จะไม่ยอมเขียนทับ
+    S.baseShas = Object.assign({}, await gh.listShas(''), await gh.listShas('data'));
     [sepDb, index] = await Promise.all([gh.getJSON('sep.json'), gh.getJSON('data/index.json')]);
     if (!index) throw noData();
     if (!sepDb) throw new Error('โหลด sep.json ไม่ได้');
@@ -1752,15 +1754,36 @@ async function waitReady() {
   busy(true, 'รอโหลดข้อมูลในระบบให้เสร็จก่อน …');
   try { await S.ready; } finally { busy(false); }
 }
+function showStaleNote(paths) {
+  $('globalNote').innerHTML = '<div class="note err" style="margin-bottom:12px">🔄 <b>ข้อมูลบน GitHub ถูกเปลี่ยนหลังจากเปิดหน้านี้</b> (มีคนบันทึกจากเครื่อง/แท็บอื่น' + (paths && paths.length ? ': ' + esc(paths.join(', ')) : '') + ')<br>กด <b>Ctrl+F5</b> เพื่อโหลดข้อมูลล่าสุดก่อนแก้ไข/บันทึก — ระบบจะไม่บันทึกทับงานของคนอื่น</div>';
+}
+// กลับมาที่แท็บนี้ → เช็กว่ามีคนบันทึกระหว่างนั้นไหม (เตือนก่อนเริ่มแก้)
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || !S.baseShas || S.stale) return;
+  const gh = ghClient(); if (!gh) return;
+  try {
+    const now = Object.assign({}, await gh.listShas(''), await gh.listShas('data'));
+    const changed = Object.keys(now).filter(p => /^(sep\.json|data\/.+\.json)$/.test(p) && now[p] !== S.baseShas[p]);
+    if (changed.length) { S.stale = true; showStaleNote(changed); }
+  } catch (e) { }
+});
 async function writeFiles(files, message) {
   if (S.migrated === undefined) throw new Error('ยังโหลดข้อมูลในระบบไม่เสร็จ — รอสักครู่แล้วลองใหม่');
   if (S.loadFailed) throw new Error('ข้อมูลในระบบโหลดไม่ครบ — กด Ctrl+F5 แล้วลองใหม่ (ปิดการบันทึกไว้เพื่อกันข้อมูลหาย)');
   const gh = ghClient();
   if (gh) {
     const shas = Object.assign({}, await gh.listShas(''), await gh.listShas('data'));
+    if (S.baseShas) {   // กันบันทึกทับงานของคนที่บันทึกหลังจากเราเปิดหน้า (เปิด 2 ที่ / 2 คนพร้อมกัน)
+      const changed = Object.keys(files).filter(p => (shas[p] || '') !== (S.baseShas[p] || ''));
+      if (changed.length) {
+        busy(false); S.stale = true; showStaleNote(changed);
+        throw new Error('มีคนบันทึกข้อมูลไปแล้วหลังจากคุณเปิดหน้านี้ (' + changed.join(', ') + ')\nกด Ctrl+F5 เพื่อโหลดข้อมูลล่าสุดแล้วทำใหม่ — ยกเลิกไว้เพื่อไม่ให้ทับงานของคนอื่น');
+      }
+    }
     for (const path of Object.keys(files)) {
       busy(true, 'บันทึก ' + path + ' …');
-      await gh.put(path, files[path], shas[path], message + ' (' + path + ')');
+      const res = await gh.put(path, files[path], shas[path], message + ' (' + path + ')');
+      if (S.baseShas && res && res.content && res.content.sha) S.baseShas[path] = res.content.sha;   // เวอร์ชันของเราเองล่าสุด
     }
     busy(false);
     return 'github';
