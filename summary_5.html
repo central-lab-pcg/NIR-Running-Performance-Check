@@ -3338,6 +3338,19 @@ async function doDelete2(id){
 .bias-adj-tag{display:inline-flex;align-items:center;gap:3px;background:#fffbeb;color:#d97706;border:1px solid #fde68a;border-radius:5px;padding:2px 6px;font-size:9px;font-weight:700;font-family:var(--font);cursor:help;white-space:nowrap;margin-left:4px}
 .corr-bias-link{color:#5b8ef0;text-decoration:none;font-weight:700}
 .corr-bias-link:hover{text-decoration:underline}
+
+/* เส้นตาราง Summary ให้ชัด (ทับทุกธีม) */
+html table.sum td, html table.sum th{border:1px solid #9ea6b8 !important}
+html table.sum td.td-product{border-right:2px solid #7d879c !important}
+@media print{
+  *{-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important}
+  html table.sum{border-collapse:collapse !important;border:1.5px solid #000 !important}
+  html table.sum td, html table.sum th{border:1px solid #333 !important}
+  html table.sum td.td-product{border-right:2px solid #000 !important}
+  html table.sum th{position:static !important}
+  html table.sum tr{page-break-inside:avoid;break-inside:avoid}
+  html table.sum thead{display:table-header-group}
+}
 </style>
 
 <!-- ── Chart Modal HTML ── -->

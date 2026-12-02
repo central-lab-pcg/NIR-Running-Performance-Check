@@ -1532,6 +1532,7 @@ html.fb .nb-switch button { border-radius: 11px; }
       <input id="qData" placeholder="ค้นหา sample / product / SEP / No." style="max-width:340px">
       <select id="qMonth" style="max-width:160px"></select>
       <select id="qPla" style="max-width:150px"></select>
+      <select id="qEqp" style="max-width:150px"></select>
       <select id="qPrd" style="max-width:190px"></select>
       <label class="row" style="gap:5px;font-size:12px;color:var(--txt2)"><input type="checkbox" id="qNoPla" style="width:auto"> เฉพาะที่ไม่มี Plant / Eqp</label>
       <label class="row" style="gap:5px;font-size:12px;color:var(--txt2)"><input type="checkbox" id="qMis" style="width:auto"> เฉพาะ Product ไม่ตรง SEP</label>
@@ -2714,13 +2715,17 @@ function renderData() {
   const plas = uniq(S.rows.map(r => r.pla || '(ไม่มี Plant)')).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   $('qPla').innerHTML = '<option value="">ทุก Plant</option>' + plas.map(x => '<option' + (x === curP ? ' selected' : '') + '>' + esc(x) + '</option>').join('');
   const inPla = r => !$('qPla').value || (r.pla || '(ไม่มี Plant)') === $('qPla').value;
-  const prds = uniq(S.rows.filter(inPla).map(r => r.prd || '(ไม่มี Product)')).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const curE = $('qEqp').value;
+  const eqps = uniq(S.rows.filter(inPla).map(r => r.eqp || '(ไม่มี Eqp)')).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  $('qEqp').innerHTML = '<option value="">ทุก Eqp</option>' + eqps.map(x => '<option' + (x === curE ? ' selected' : '') + '>' + esc(x) + '</option>').join('');
+  const inEqp = r => !$('qEqp').value || (r.eqp || '(ไม่มี Eqp)') === $('qEqp').value;
+  const prds = uniq(S.rows.filter(r => inPla(r) && inEqp(r)).map(r => r.prd || '(ไม่มี Product)')).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   $('qPrd').innerHTML = '<option value="">ทุก Product</option>' + prds.map(x => '<option' + (x === curPr ? ' selected' : '') + '>' + esc(x) + '</option>').join('');
   const inPrd = r => !$('qPrd').value || (r.prd || '(ไม่มี Product)') === $('qPrd').value;
   const q = $('qData').value.toLowerCase().trim(), m = $('qMonth').value;
   const onlyNoPla = $('qNoPla').checked;
   const onlyMis = $('qMis').checked;
-  let list = S.rows.filter(r => inPla(r) && inPrd(r) && (!onlyNoPla || !r.pla || !r.eqp) && (!onlyMis || sepMismatch(r)) && (!m || NIR.monthOf(r.d) === m) && (!q || [r.no, r.smp, r.prd, r.sep, r.pla, r.lab].join(' ').toLowerCase().includes(q)));
+  let list = S.rows.filter(r => inPla(r) && inEqp(r) && inPrd(r) && (!onlyNoPla || !r.pla || !r.eqp) && (!onlyMis || sepMismatch(r)) && (!m || NIR.monthOf(r.d) === m) && (!q || [r.no, r.smp, r.prd, r.sep, r.pla, r.lab].join(' ').toLowerCase().includes(q)));
   list = list.slice().sort((a, b) => orderKey(b).localeCompare(orderKey(a)));   // ล่าสุดอยู่บน = ลำดับเดียวกับกราฟ (กลับด้าน)
   S._dataList = list;
   const canMove = !!($('qPla').value && $('qPrd').value);
@@ -2740,7 +2745,7 @@ function renderData() {
   $('dAll').checked = list.length > 0 && list.every(r => dataSel.has(String(r.no)));
   $('dAll').onchange = e => { list.forEach(r => e.target.checked ? dataSel.add(String(r.no)) : dataSel.delete(String(r.no))); renderData(); };
 }
-$('qData').oninput = renderData; $('qMonth').onchange = renderData; $('qNoPla').onchange = renderData; $('qPla').onchange = () => { $('qPrd').value = ''; renderData(); }; $('qPrd').onchange = renderData; $('qMis').onchange = renderData;
+$('qData').oninput = renderData; $('qMonth').onchange = renderData; $('qNoPla').onchange = renderData; $('qPla').onchange = () => { $('qEqp').value = ''; $('qPrd').value = ''; renderData(); }; $('qEqp').onchange = renderData; $('qPrd').onchange = renderData; $('qMis').onchange = renderData;
 $('btnBulkDel').onclick = async () => {
   if (!dataSel.size) { toast('ยังไม่ได้เลือกแถว'); return; }
   if (!confirm('ลบ ' + dataSel.size + ' แถว?\n(กู้คืนได้จากประวัติใน GitHub)')) return;
