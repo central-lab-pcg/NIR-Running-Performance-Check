@@ -2329,7 +2329,7 @@ const STATUS_COLOR_CODE_PDF={
   none:  {code:'-',     bg:'#f1f1f4', fg:'#8a8a93', label:'- — ไม่มีข้อมูล'}
 };
 // สีธีมของ PDF (ตรงกับหน้าเว็บ)
-const PDF_THEME={pinkBg:[253,242,248], pinkLine:[251,224,238], pink:[219,39,119], pinkDeep:[190,24,93], ink:[11,11,12], t2:[110,110,116], t3:[150,150,156], hair:[231,227,230]};
+const PDF_THEME={pinkBg:[253,242,248], pinkLine:[251,224,238], pink:[219,39,119], pinkDeep:[190,24,93], ink:[11,11,12], t2:[110,110,116], t3:[150,150,156], hair:[231,227,230], grid:[70,70,76]};   // grid = เส้นตารางใน PDF (เข้ม พิมพ์ชัด)
 const STATUS_KEYS_PDF=['pass','fail3','rule9','warn9','fail2','none'];
 
 // รอให้ correction cells โหลดเสร็จก่อน export เพื่อให้ข้อมูลครบถ้วน
@@ -2582,8 +2582,8 @@ async function exportToPDF(){
         body:bodyRows,
         startY:BANNER_H+15.5,
         theme:'grid',
-        styles:{font:pdfFont, fontSize:6.8*scale, cellPadding:1.4*scale, valign:'middle', lineColor:PDF_THEME.hair, lineWidth:0.2, textColor:PDF_THEME.ink},
-        headStyles:{font:pdfFont, fontStyle:'bold', fillColor:PDF_THEME.pinkBg, textColor:PDF_THEME.pink, fontSize:7*scale, halign:'center', lineColor:PDF_THEME.pinkLine},
+        styles:{font:pdfFont, fontSize:6.8*scale, cellPadding:1.4*scale, valign:'middle', lineColor:PDF_THEME.grid, lineWidth:0.3, textColor:PDF_THEME.ink},
+        headStyles:{font:pdfFont, fontStyle:'bold', fillColor:PDF_THEME.pinkBg, textColor:PDF_THEME.pink, fontSize:7*scale, halign:'center', lineColor:PDF_THEME.grid, lineWidth:0.3},
         bodyStyles:{halign:'center'},
         columnStyles,
         horizontalPageBreak:true,
