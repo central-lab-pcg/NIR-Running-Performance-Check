@@ -125,6 +125,126 @@
     }
    },
    "result": "pass"
+  },
+  {
+   "id": "mx7cd11ow153",
+   "src": "report",
+   "at": "2026-12-03T09:17:33.344Z",
+   "savedBy": "Gavin",
+   "d": "2026-12-03",
+   "lab": "02-QCR260011414001",
+   "smp": "RBS",
+   "pars": [
+    "M",
+    "CP",
+    "EE",
+    "FIB",
+    "ASH"
+   ],
+   "by": "กวิณ",
+   "vals": {
+    "M": [
+     11.6,
+     11.5
+    ],
+    "CP": [
+     15.6,
+     15.6
+    ],
+    "EE": [
+     0.683,
+     0.748
+    ],
+    "FIB": [
+     6.89,
+     6.78
+    ],
+    "ASH": [
+     8.5,
+     8.5
+    ]
+   },
+   "mode": "rpd",
+   "type": "other",
+   "diff": {
+    "M": 0.52,
+    "CP": 0.13,
+    "EE": 9.08,
+    "FIB": 1.67,
+    "ASH": 0
+   },
+   "res": {
+    "M": {
+     "v": 0.52,
+     "ok": true,
+     "crit": "NIR ≤ 20 → %RPD ≤ 10"
+    },
+    "CP": {
+     "v": 0.13,
+     "ok": true,
+     "crit": "NIR ≤ 20 → %RPD ≤ 10"
+    },
+    "EE": {
+     "v": 9.08,
+     "ok": true,
+     "crit": "NIR ≤ 20 → %RPD ≤ 10"
+    },
+    "FIB": {
+     "v": 1.67,
+     "ok": true,
+     "crit": "NIR ≤ 20 → %RPD ≤ 10"
+    },
+    "ASH": {
+     "v": 0,
+     "ok": true,
+     "crit": "NIR ≤ 20 → %RPD ≤ 10"
+    }
+   },
+   "result": "pass"
+  },
+  {
+   "id": "mx7cd11o919r",
+   "src": "report",
+   "at": "2026-12-03T09:17:33.344Z",
+   "savedBy": "Gavin",
+   "d": "2026-12-03",
+   "lab": "02-QCR260011414012",
+   "smp": "HFEM",
+   "pars": [
+    "M",
+    "CP"
+   ],
+   "by": "กวิณ",
+   "vals": {
+    "M": [
+     7,
+     7.01
+    ],
+    "CP": [
+     85.8,
+     85.5
+    ]
+   },
+   "mode": "diff",
+   "type": "cat",
+   "diff": {
+    "M": -0.01,
+    "CP": 0.3
+   },
+   "res": {
+    "M": {
+     "v": -0.01,
+     "ok": true,
+     "crit": "Cat Food ±0.5"
+    },
+    "CP": {
+     "v": 0.3,
+     "ok": true,
+     "crit": "Cat Food ±0.5",
+     "note": "ค่าอยู่นอกช่วง 1.07–42.7"
+    }
+   },
+   "result": "pass"
   }
  ],
  "deleted": []
