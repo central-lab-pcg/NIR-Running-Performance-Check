@@ -1543,6 +1543,7 @@ html.fb .nb-switch button { border-radius: 11px; }
       <button class="btn" id="btnBulkPla">ตั้ง Plant / Eqp…</button>
       <button class="btn" id="btnSwapDM" title="สลับวันกับเดือนของแถวที่ติ๊ก เช่น 2026-09-11 → 2026-11-09">⇄ สลับวัน/เดือน</button>
       <button class="btn" id="btnFixDates" title="หาแถวที่วันที่ถูกอ่านสลับวัน/เดือน (ไฟล์ที่เซฟจาก Excel แบบ เดือน/วัน/ปี)">🗓️ ตรวจวันที่สลับ</button>
+      <button class="btn" id="btnDupes" title="หาแถวที่ตัวอย่างเดียวกันถูกบันทึกซ้ำ (เวลาเขียนคนละแบบ)">🧹 ตรวจแถวซ้ำ</button>
       <select id="bulkSep" style="max-width:160px"><option value="">เปลี่ยน SEP เป็น…</option></select>
       <button class="btn" id="btnBulkSep">เปลี่ยน SEP แถวที่เลือก</button>
       <button class="btn danger" id="btnBulkDel">ลบแถวที่เลือก</button>
@@ -2059,12 +2060,20 @@ function defaultsVals() {
 const nrm = s => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
 // Plant + รหัสตัวอย่าง (คำแรก) + เวลาวิเคราะห์ถึงวินาที — ใช้จับแถวเดียวกันที่ชื่อเขียนต่างกัน
 // เช่น Excel "1D25111N FP12-5181;08:51 04-08-2026 9:44:47 AM" = ไฟล์เครื่อง "1D25111N 04-08-2026 9:44:47 AM"
-function timeKey(r) {
-  const s = String(r.smp || '');
-  const all = [...s.matchAll(/(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4})\s+(\d{1,2}:\d{2}:\d{2})\s*([AP]M)?/gi)];
+// เวลาในชื่อ sample แบบมาตรฐาน — "16/10/2569 4:45:50" = "16-10-2026 4:45:50 AM" (พ.ศ./ค.ศ., 24 ชม./AM-PM, วัน/เดือน สลับได้)
+function canonTime(smp) {
+  const all = [...String(smp || '').matchAll(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})\s*([AP]M)?/gi)];
   const m = all[all.length - 1]; if (!m) return '';
-  const code = s.trim().split(/\s+/)[0].toUpperCase();
-  return nrm(r.pla) + '|' + code + '|' + m[1] + ' ' + m[2] + ' ' + (m[3] || '').toUpperCase();
+  let y = +m[3]; if (y > 2400) y -= 543;
+  let h = +m[4] % 24; const ap = (m[7] || '').toUpperCase();
+  if (ap === 'PM' && h < 12) h += 12; if (ap === 'AM' && h === 12) h = 0;
+  const a = +m[1], b = +m[2], p2 = x => String(x).padStart(2, '0');
+  return y + '|' + p2(Math.min(a, b)) + '-' + p2(Math.max(a, b)) + '|' + p2(h) + ':' + m[5] + ':' + m[6];
+}
+function timeKey(r) {
+  const t = canonTime(r.smp); if (!t) return '';
+  const code = String(r.smp || '').trim().split(/\s+/)[0].toUpperCase();
+  return nrm(r.pla) + '|' + code + '|' + t;
 }
 function existingIndex() {
   if (S._idx && S._idxN === S.rows.length && S._idxRows === S.rows) return S._idx;
@@ -2085,7 +2094,8 @@ function findExisting(r) {
   if (s && (!r.prd || !s.prd || NIR.normProduct(s.prd) === NIR.normProduct(r.prd))) return s;
   const tk = timeKey(r);
   if (tk && I.byTime.has(tk)) {   // ชื่อเขียนต่างกันแต่ Plant + รหัส + เวลาวิเคราะห์ตรงกัน (ค่า NIR ที่มีทั้งคู่ต้องตรงกัน)
-    const c = I.byTime.get(tk).filter(h => Object.keys(r.v).every(p => !h.v[p] || h.v[p][1] === null || r.v[p][1] === null || Math.abs(h.v[p][1] - r.v[p][1]) < 1e-6));
+    const same = (a, b) => !a || !b || nrm(a) === nrm(b);
+    const c = I.byTime.get(tk).filter(h => same(h.eqp, r.eqp) && same(h.src, r.src) && Object.keys(r.v).every(p => !h.v[p] || h.v[p][1] === null || r.v[p][1] === null || Math.abs(h.v[p][1] - r.v[p][1]) < 1e-6));
     if (c.length === 1) return c[0];
   }
   if (r.origin === 'Smart iLab' && r.lab) {     // ข้อมูลเก่าจาก Excel ไม่มี Seq → เทียบจากค่า NIR ที่ตรงกัน
@@ -2969,6 +2979,44 @@ function askPlantEqp(rows) {
   });
 }
 // ── หาแถวที่วันที่ถูกอ่านสลับ (เวลาในชื่อ sample เป็น เดือน/วัน/ปี แต่บันทึกเป็น วัน/เดือน) ─────────────
+// แถวซ้ำ — ครอบคลุม 2 ทาง:
+//  ① Plant+Eqp+Src + รหัส + เวลาวิเคราะห์ตรงกัน (เวลาเขียนคนละแบบ) และค่าที่มีทั้งคู่ตรงกัน
+//  ② Plant+Eqp+Src + ค่า WC/NIR ตรงกันทุกพารามิเตอร์ (ชื่อ/เดือนต่างกัน เช่น data.json เก่า, Smart iLab กับไฟล์เครื่อง)
+// "แน่ใจ" = Product เดียวกัน และ (เวลาตรง หรือ ค่าตรง ≥2 พารามิเตอร์ + รหัส/ชื่อเดียวกัน) → ติ๊กไว้ให้
+// "ควรตรวจ" = Product ต่างกัน / ชื่อต่างกัน / คนละเดือน (ค่าตรงอย่างเดียว) / มีพารามิเตอร์เดียว → ไม่ติ๊ก ให้คนดูก่อน
+// เก็บแถวที่มีประวัติแก้/ลำดับ ▲▼ ก่อน ไม่งั้นเก็บแถวที่เข้าระบบก่อน (No. น้อยกว่า)
+function duplicateRows() {
+  const code = r => String(r.smp || '').trim().split(/\s+/)[0].toUpperCase();
+  const bare = r => nrm(String(r.smp || '').replace(/\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}(\s+\d{1,2}:\d{2}(:\d{2})?\s*([AP]M)?)?/gi, ''));
+  const prdOf = r => nrm(NIR.normProduct(r.prd));
+  const pairs = r => Object.keys(r.v || {}).filter(p => r.v[p] && r.v[p][0] !== null && r.v[p][0] !== undefined && r.v[p][1] !== null && r.v[p][1] !== undefined).sort();
+  const sig = r => pairs(r).map(p => p + ':' + (+r.v[p][0]).toFixed(4) + ':' + (+r.v[p][1]).toFixed(4)).join(',');
+  const eqv = (a, b) => { const ps = Object.keys(a.v || {}).filter(p => b.v && b.v[p]); return ps.length > 0 && ps.every(p => [0, 1].every(i => (a.v[p][i] ?? null) === null || (b.v[p][i] ?? null) === null || Math.abs(a.v[p][i] - b.v[p][i]) < 1e-6)); };
+  const score = r => ((r.hist && r.hist.length) || r.pos ? 0 : 1) * 1e9 + (+r.no || 0);
+  const mch = r => nrm(r.pla) + '|' + nrm(r.eqp) + '|' + nrm(r.src);
+  const groups = new Map(), add = (k, r) => { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); };
+  S.rows.forEach(r => {
+    const tk = timeKey(r); if (tk) add('T|' + tk + '|' + mch(r), r);
+    const sg = sig(r); if (sg) add('V|' + mch(r) + '|' + sg, r);
+  });
+  const seen = new Set(), out = [];
+  [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0])).forEach(([k, list]) => {   // กลุ่มเวลา (T) ก่อนกลุ่มค่า (V)
+    list = list.filter(r => !seen.has(r));
+    if (list.length < 2) return;
+    list.sort((a, b) => score(a) - score(b));
+    const keep = list[0];
+    list.slice(1).forEach(r => {
+      if (seen.has(r) || !eqv(keep, r)) return;
+      const samePrd = prdOf(r) === prdOf(keep), byTime = k[0] === 'T';
+      const sameName = code(r) === code(keep) || bare(r) === bare(keep);
+      const np = pairs(r).filter(p => keep.v[p]).length;
+      const sure = samePrd && (byTime || (np >= 2 && sameName && NIR.monthOf(r.d) === NIR.monthOf(keep.d)));
+      const why = [byTime ? 'เวลาวิเคราะห์ตรงกัน' : 'ค่าตรงกัน ' + np + ' พารามิเตอร์', !samePrd ? 'Product ต่างกัน' : '', !byTime && !sameName ? 'ชื่อต่างกัน' : '', NIR.monthOf(r.d) !== NIR.monthOf(keep.d) ? 'คนละเดือน' : ''].filter(Boolean).join(' · ');
+      seen.add(r); out.push({ r, keep, sure, why });
+    });
+  });
+  return out.sort((a, b) => (b.sure - a.sure) || ((+a.r.no) - (+b.r.no)));
+}
 function swappedDateRows() {
   const p2 = x => String(x).padStart(2, '0');
   return S.rows.map(r => {
@@ -3002,6 +3050,46 @@ $('btnSwapDM').onclick = async () => {
   });
   try { await saveMonths([...months], 'Swap day/month (' + plan.length + ' rows)'); dataSel.clear(); toast('สลับวัน/เดือนแล้ว ' + plan.length + ' แถว'); refreshAll(); }
   catch (e) { busy(false); S.rows = JSON.parse(backup); S._learn = null; S._idx = null; alert('ไม่สำเร็จ: ' + e.message); }
+};
+$('btnDupes').onclick = () => {
+  const list = duplicateRows();
+  if (!list.length) { toast('ไม่พบแถวซ้ำ ✓'); return; }
+  const nSure = list.filter(x => x.sure).length;
+  const tr = ({ r, keep, sure, why }, i) => '<tr' + (sure ? '' : ' style="background:var(--amber-bg,#fff8e6)"') + '><td><input type="checkbox" class="dpC" data-i="' + i + '" style="width:auto"' + (sure ? ' checked' : '') + '></td>' +
+    '<td class="mono">' + esc(keep.no) + '</td><td class="mono" style="color:var(--red)">' + esc(r.no) + '</td><td>' + esc(r.pla) + ' ' + esc(r.eqp || '') + ' ' + esc(r.src || '') + '</td>' +
+    '<td>' + esc(keep.prd) + (NIR.normProduct(keep.prd) !== NIR.normProduct(r.prd) ? ' / <b style="color:var(--red)">' + esc(r.prd) + '</b>' : '') + '</td>' +
+    '<td style="font-size:11px;white-space:nowrap">' + esc(keep.d) + ' · ' + esc(keep.smp) + '</td><td style="font-size:11px;white-space:nowrap;color:var(--txt3)">' + esc(r.d) + ' · ' + esc(r.smp) + '</td>' +
+    '<td style="font-size:11px;white-space:nowrap">' + (sure ? '' : '⚠️ ') + esc(why) + '</td></tr>';
+  let h = '<div class="row" style="align-items:center"><div class="card-title" style="margin:0">🧹 แถวซ้ำ (' + list.length + ')</div><span class="spacer"></span><button class="btn sm" id="dpX">✕</button></div>' +
+    '<div class="note warn" style="margin:10px 0">ติ๊กไว้ให้แล้ว <b>' + nSure + '</b> แถวที่แน่ใจว่าซ้ำ (Product เดียวกัน + เวลาวิเคราะห์ตรงกัน หรือค่าตรงกันตั้งแต่ 2 พารามิเตอร์ + รหัส/ชื่อเดียวกัน + เดือนเดียวกัน) · ' +
+    'แถวสีเหลือง <b>' + (list.length - nSure) + '</b> แถว "ควรตรวจ" (Product ต่างกัน / ชื่อต่างกัน / คนละเดือน / ค่าตรงแค่พารามิเตอร์เดียว) ยังไม่ติ๊ก — ดูแล้วติ๊กเองถ้าซ้ำจริง · ลบแถว "ลบ No." เก็บแถว "เก็บ No."</div>' +
+    '<div class="row" style="gap:8px;margin-bottom:6px"><button class="btn sm" id="dpSure">ติ๊กเฉพาะที่แน่ใจ</button><button class="btn sm" id="dpAll">ติ๊กทั้งหมด</button><button class="btn sm" id="dpNone">ไม่ติ๊กเลย</button></div>' +
+    '<div class="tbl-wrap" style="max-height:400px"><table><thead><tr><th></th><th>เก็บ No.</th><th>ลบ No.</th><th>เครื่อง</th><th>Product</th><th>แถวที่เก็บ</th><th>แถวที่ลบ</th><th>เหตุผล</th></tr></thead><tbody>' +
+    list.map(tr).join('') +
+    '</tbody></table></div><div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn" id="dpCancel">ยกเลิก</button><button class="btn primary" id="dpOk">ลบแถวที่ติ๊ก</button></div>';
+  const close = modalOpen(h);
+  const boxes = () => [...document.querySelectorAll('.dpC')];
+  const cnt = () => { $('dpOk').textContent = 'ลบแถวที่ติ๊ก (' + boxes().filter(b => b.checked).length + ' แถว)'; };
+  boxes().forEach(b => b.onchange = cnt); cnt();
+  $('dpSure').onclick = () => { boxes().forEach(b => b.checked = list[+b.dataset.i].sure); cnt(); };
+  $('dpAll').onclick = () => { boxes().forEach(b => b.checked = true); cnt(); };
+  $('dpNone').onclick = () => { boxes().forEach(b => b.checked = false); cnt(); };
+  $('dpX').onclick = close; $('dpCancel').onclick = close;
+  $('dpOk').onclick = async () => {
+    const pick = boxes().filter(b => b.checked).map(b => list[+b.dataset.i]);
+    if (!pick.length) { toast('ยังไม่ได้ติ๊กแถว'); return; }
+    if (!confirm('ลบแถวซ้ำ ' + pick.length + ' แถว?\n(บันทึกคนลบไว้ใน index · กู้คืนได้จากประวัติใน GitHub)')) return;
+    const del = new Set(pick.map(x => x.r));   // ลบตามแถวจริง (บางแถวเก่ามี No. ซ้ำกัน)
+    const months = new Set(pick.map(x => NIR.monthOf(x.r.d)));
+    const backup = S.rows, backupDel = ((S.index && S.index.deleted) || []).slice();
+    S.index = S.index || { files: [] };
+    const by = nirUser() || 'ไม่ทราบชื่อ', at = new Date().toISOString();
+    S.index.deleted = backupDel.concat(pick.map(({ r, keep }) => ({ k: rowKey(r), no: r.no, at, by, dupOf: keep.no })));
+    S.rows = S.rows.filter(r => !del.has(r));
+    close();
+    try { await saveMonths([...months], 'Remove ' + pick.length + ' duplicate rows'); S._idx = null; toast('ลบแถวซ้ำแล้ว ' + pick.length + ' แถว'); refreshAll(); }
+    catch (e) { busy(false); S.rows = backup; S.index.deleted = backupDel; S._idx = null; alert('ไม่สำเร็จ: ' + e.message); }
+  };
 };
 $('btnFixDates').onclick = () => {
   const list = swappedDateRows();
