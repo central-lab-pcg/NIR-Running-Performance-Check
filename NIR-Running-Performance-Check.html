@@ -58,6 +58,16 @@ window.addEventListener('error', function (e) {
     { key: 'FFA',        label: 'FFA',        wc: 'FFA-WC',        nir: 'FFA-NIR',        u2: 'FFA2SEP2' },
   ];
   NIR.PARAM_KEYS = NIR.PARAMS.map(p => p.key);
+  // พารามิเตอร์ที่เพิ่มเองจากหน้า Import (เก็บใน sep.json → "params": [{key, label, names, dec}]) — ทุกหน้าอ่านจากที่เดียวกัน
+  NIR.applyParams = function (db) {
+    ((db && db.params) || []).forEach(p => {
+      if (!p || !p.key) return;
+      const ex = NIR.PARAMS.find(x => x.key === p.key);
+      if (ex) { ex.names = Array.from(new Set((ex.names || []).concat(p.names || []))); return; }   // พารามิเตอร์เดิม + ชื่อคอลัมน์อื่นที่ให้ชี้มา
+      NIR.PARAMS.push({ key: p.key, label: p.label || p.key, wc: p.key + '-WC', nir: p.key + '-NIR', u2: p.key + '2SEP', dec: p.dec, names: p.names || [], custom: true });
+      NIR.PARAM_KEYS = NIR.PARAMS.map(x => x.key);
+    });
+  };
 
   // ── ตัวช่วยทั่วไป ───────────────────────────────────────────────────────
   NIR.num = function (v) {
@@ -628,6 +638,7 @@ window.addEventListener('error', function (e) {
   NIR.loadAll = async function (base) {
     base = base || NIR.BASE_URL;
     const [sepDb, index] = await Promise.all([NIR.fetchJSON(base + 'sep.json'), NIR.fetchJSON(base + 'data/index.json')]);
+    NIR.applyParams(sepDb);
     const files = await Promise.all(index.files.map(f => NIR.fetchJSON(base + 'data/' + f).catch(() => ({ rows: [] }))));
     const rows = [].concat(...files.map(f => f.rows || []));
     return { sepDb, index, rows };
@@ -1726,7 +1737,7 @@ function buildLookups(rawRecords, paramsDef) {
 // PARAMS DEFINITION — เพิ่ม/ลด param ตรงนี้
 // key ต้องตรงกับค่า "par" ใน data.json
 // =====================================================
-const PARAMS_DEF = [
+let PARAMS_DEF = [
   {key:'M',          label:'Moisture'},
   {key:'CP',         label:'CP'},
   {key:'EE',         label:'EE'},
@@ -1748,6 +1759,15 @@ const PARAMS_DEF = [
 ];
 
 const PARAM_DECIMALS = {'ASH':1,'Ca':3,'P':3};
+// รายการพารามิเตอร์ = ชุดมาตรฐาน (NIR.PARAMS รวมที่เพิ่มเองใน sep.json) + พารามิเตอร์อื่นที่เจอในข้อมูล → เพิ่มพารามิเตอร์ใหม่ไม่ต้องแก้หน้านี้
+function syncParamsDef(records){
+  if (typeof NIR === 'undefined') return;
+  const def = NIR.PARAMS.map(p => ({ key: p.key, label: p.label || p.key }));
+  const have = new Set(def.map(p => p.key));
+  (records || []).forEach(r => { if (r.par && !have.has(r.par)) { have.add(r.par); def.push({ key: r.par, label: r.par }); } });
+  NIR.PARAMS.forEach(p => { if (p.dec !== undefined && p.dec !== null && p.dec !== '') PARAM_DECIMALS[p.key] = +p.dec; });
+  PARAMS_DEF = def;
+}
 function fmtDiff(pk,v){return v.toFixed(PARAM_DECIMALS[pk]??2);}
 
 const FILTER_IDS=['fPlant','fType','fProduct','fEquip','fSource','fSep','fDateFrom','fDateTo'];
@@ -1942,6 +1962,7 @@ async function loadData() {
       let longRecords = nu.long;
       // เรียงตามเวลาวิเคราะห์จริง (ลำดับสำคัญต่อกฎ 9 จุด / 2 ใน 3) แล้วค่อย No.
       longRecords.sort((a,b) => (a.t||'').localeCompare(b.t||'') || (parseInt(a.no||0) - parseInt(b.no||0)));
+      syncParamsDef(longRecords);
       RAW = buildLookups(longRecords, PARAMS_DEF);
       RAW.generated_at = nu.generated_at;
       document.getElementById('loadingOverlay').style.display='none';

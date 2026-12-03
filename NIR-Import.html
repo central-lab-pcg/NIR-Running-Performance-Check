@@ -64,6 +64,22 @@ window.addEventListener('error', function (e) {
     { key: 'FFA',        label: 'FFA',        wc: 'FFA-WC',        nir: 'FFA-NIR',        u2: 'FFA2SEP2' },
   ];
   NIR.PARAM_KEYS = NIR.PARAMS.map(p => p.key);
+  // พารามิเตอร์ที่เพิ่มเองจากหน้า Import (เก็บใน sep.json → "params": [{key, label, names, dec}]) — ทุกหน้าอ่านจากที่เดียวกัน
+  NIR.applyParams = function (db) {
+    ((db && db.params) || []).forEach(p => {
+      if (!p || !p.key) return;
+      const ex = NIR.PARAMS.find(x => x.key === p.key);
+      if (ex) { ex.names = Array.from(new Set((ex.names || []).concat(p.names || []))); return; }   // พารามิเตอร์เดิม + ชื่อคอลัมน์อื่นที่ให้ชี้มา
+      NIR.PARAMS.push({ key: p.key, label: p.label || p.key, wc: p.key + '-WC', nir: p.key + '-NIR', u2: p.key + '2SEP', dec: p.dec, names: p.names || [], custom: true });
+      NIR.PARAM_KEYS = NIR.PARAMS.map(x => x.key);
+    });
+  };
+  // ชื่อคอลัมน์ในไฟล์ → พารามิเตอร์ที่เพิ่มเอง (เทียบ key หรือชื่ออื่นที่บันทึกไว้ ไม่สนตัวพิมพ์)
+  NIR.customParam = function (name) {
+    const n = String(name || '').trim().toUpperCase(); if (!n) return '';
+    const p = NIR.PARAMS.find(x => (x.custom && x.key.toUpperCase() === n) || (x.names || []).some(a => String(a).toUpperCase() === n));
+    return p ? p.key : '';
+  };
 
   // ── ตัวช่วยทั่วไป ───────────────────────────────────────────────────────
   NIR.num = function (v) {
@@ -285,7 +301,8 @@ window.addEventListener('error', function (e) {
     return '{"version":' + (db.version || 1) + ',"updated":' + JSON.stringify(db.updated || new Date().toISOString()) +
       ',\n"sets":{\n' + sets.join(',\n') + '\n},\n"rules":[\n' + rules.join(',\n') + '\n]' +
       (db.aliases ? ',\n"aliases":' + JSON.stringify(db.aliases, null, 0).replace(/","/g, '",\n"') : '') +
-      (db.instruments ? ',\n"instruments":' + JSON.stringify(db.instruments) : '') + '}\n';
+      (db.instruments ? ',\n"instruments":' + JSON.stringify(db.instruments) : '') +
+      (db.params && db.params.length ? ',\n"params":' + JSON.stringify(db.params) : '') + '}\n';
   };
 
   // ══════════════════════════════════════════════════════════════════════
@@ -576,13 +593,21 @@ window.addEventListener('error', function (e) {
 
     if (kind === 'ilab') {
       const I = k => col(k);
+      // คู่ WC/NIR = ชุดมาตรฐาน + พารามิเตอร์ที่เพิ่มเอง ("<ชื่อ>-NIR") · คอลัมน์ "-NIR" ที่ไม่รู้จัก → แจ้งให้เพิ่ม
+      const ilabPairs = NIR.ILAB_PAIRS.slice();
+      header.forEach(h => {
+        const m = h.match(/^(.+)-NIR$/i); if (!m) return;
+        if (ilabPairs.some(([, , n]) => n.toUpperCase() === h.toUpperCase())) return;
+        const key = NIR.customParam(m[1]);
+        if (key) ilabPairs.push([key, [m[1]], h]); else (out.unknownPars = out.unknownPars || []).push(m[1].toUpperCase());
+      });
       const cfg = inst.SMARTILAB;
       table.slice(1).forEach(r => {
         const g = k => (I(k) >= 0 ? r[I(k)] : '');
         const lab = String(g('Lab No.')).trim().toUpperCase(), seq = +g('Seq') || 0;
         const v = {}, wcOnly = {};
         let hasNir = false;
-        NIR.ILAB_PAIRS.forEach(([par, wcCols, nirCol]) => {
+        ilabPairs.forEach(([par, wcCols, nirCol]) => {
           let wc = null;
           for (const c of wcCols) { const n = NIR.labNum(g(c)); if (n !== null) { wc = n; break; } }
           const nir = NIR.labNum(g(nirCol));
@@ -614,7 +639,8 @@ window.addEventListener('error', function (e) {
       const m = h.match(/^Ref\s+(.+)$/); if (!m) return;
       const nirIdx = col(m[1]); if (nirIdx < 0) return;
       const nm = m[1].replace(/^[A-Z0-9]{1,2}_/, '').toUpperCase();
-      const par = NIR.MOSAIC_PARAM[nm] || (NIR.MOSAIC_EXTRA[nm] ? '~' + NIR.MOSAIC_EXTRA[nm] : ''); if (!par) return;
+      const par = NIR.MOSAIC_PARAM[nm] || NIR.customParam(nm) || (NIR.MOSAIC_EXTRA[nm] ? '~' + NIR.MOSAIC_EXTRA[nm] : '');
+      if (!par) { (out.unknownPars = out.unknownPars || []).push(nm); return; }   // พารามิเตอร์ที่ระบบยังไม่รู้จัก → แจ้งให้เพิ่ม
       pairs.push([par, i, nirIdx]);
     });
     const iT = col('Analysis Time'), iPN = col('Product Name'), iSN = col('Sample Number'), iSer = col('Instrument Serial Number'),
@@ -676,6 +702,7 @@ window.addEventListener('error', function (e) {
   NIR.loadAll = async function (base) {
     base = base || NIR.BASE_URL;
     const [sepDb, index] = await Promise.all([NIR.fetchJSON(base + 'sep.json'), NIR.fetchJSON(base + 'data/index.json')]);
+    NIR.applyParams(sepDb);
     const files = await Promise.all(index.files.map(f => NIR.fetchJSON(base + 'data/' + f).catch(() => ({ rows: [] }))));
     const rows = [].concat(...files.map(f => f.rows || []));
     return { sepDb, index, rows };
@@ -1694,7 +1721,7 @@ async function loadState() {
   if (bad.length) throw new Error('โหลดไฟล์ไม่ได้: ' + bad.join(', '));
   const rows = [].concat(...files.map(f => f.rows));
   if (index.count && rows.length < index.count) throw new Error('ข้อมูลโหลดไม่ครบ (' + rows.length + ' จาก ' + index.count + ' แถว)');
-  S.sepDb = sepDb; S.index = index; S.rows = rows;
+  S.sepDb = sepDb; S.index = index; S.rows = rows; NIR.applyParams(sepDb); buildTargets();
   S.loaded = true;
 }
 
@@ -1911,8 +1938,12 @@ function looksLikeHeader(row) {
   return nums < row.filter(Boolean).length / 2;
 }
 
-const TARGETS = [['', '— ไม่ใช้ —'], ['smp', 'Sample'], ['prd', 'Product'], ['no_', 'No. (ข้าม)'], ['pla', 'Plant'], ['typ', 'Type'], ['eqp', 'Equipment'], ['src', 'Source'], ['d', 'วันที่'], ['det', 'Detail'], ['lab', 'Lab No.']]
-  .concat([].concat(...NIR.PARAMS.map(p => [[p.key + '|0', p.label + ' · WC'], [p.key + '|1', p.label + ' · NIR']])));
+let TARGETS = [];
+const TARGETS_BASE = [['', '— ไม่ใช้ —'], ['smp', 'Sample'], ['prd', 'Product'], ['no_', 'No. (ข้าม)'], ['pla', 'Plant'], ['typ', 'Type'], ['eqp', 'Equipment'], ['src', 'Source'], ['d', 'วันที่'], ['det', 'Detail'], ['lab', 'Lab No.']];
+function buildTargets() {   // รายการให้เลือกตอนจับคู่คอลัมน์ (รวมพารามิเตอร์ที่เพิ่มเอง)
+  TARGETS = TARGETS_BASE.concat([].concat(...NIR.PARAMS.map(p => [[p.key + '|0', p.label + ' · WC'], [p.key + '|1', p.label + ' · NIR']]))).concat([['__new', '➕ เพิ่มพารามิเตอร์ใหม่…']]);
+}
+buildTargets();
 
 const PARAM_PATTERNS = [
   ['CP-QCP', /cp[\s_-]*qcp/], ['Starch-QCP', /starch[\s_-]*qcp/],
@@ -1935,6 +1966,8 @@ function guessTarget(h) {
   if (/^type$|ประเภท/.test(t)) return 'typ';
   if (/date|time|วันที่|เวลา/.test(t)) return 'd';
   if (/detail|รายละเอียด|remark/.test(t)) return 'det';
+  const cust = NIR.PARAMS.find(p => (p.custom ? [p.key] : []).concat(p.names || []).some(a => { const x = String(a).toLowerCase(); return t === x || t.startsWith(x + ' ') || t.startsWith(x + '-') || t.startsWith(x + '_') || t.endsWith(' ' + x) || t.endsWith('_' + x); }));
+  if (cust) return cust.key + (/(^|[\s_\-(])(wc|wet|ref|lab|chem|ref\.?)\b|เคมี/.test(t) ? '|0' : '|1');
   for (const [k, re] of PARAM_PATTERNS) {
     if (re.test(t)) {
       const isWC = /(^|[\s_\-(])(wc|wet|ref|lab|chem|ref\.?)\b|เคมี/.test(t);
@@ -1973,6 +2006,7 @@ async function handleFiles(files) {
       const table = await readTable(f);
       const res = table.length ? NIR.parseSource(table, S.sepDb, f.name) : { kind: '' };
       if (!res.kind) { unknown.push(f.name); continue; }
+      Object.defineProperty(res, '_table', { value: table, enumerable: false });   // เก็บไว้อ่านใหม่หลังเพิ่มพารามิเตอร์
       S.fileResults = S.fileResults.filter(r => r.file !== f.name).concat([res]);
     } catch (e) { unknown.push(f.name + ' (' + e.message + ')'); }
   }
@@ -1990,14 +2024,50 @@ const dropEl = $('drop');
 ['dragleave', 'drop'].forEach(ev => dropEl.addEventListener(ev, e => { e.preventDefault(); dropEl.classList.remove('over'); }));
 dropEl.addEventListener('drop', e => handleFiles([...e.dataTransfer.files]));
 
+// เพิ่มพารามิเตอร์ใหม่ → บันทึกใน sep.json ("params") ทุกหน้า (Running / Summary / Import) อ่านจากที่นี่
+async function addParamDialog(suggest, names) {
+  const sg = String(suggest || '').trim();
+  let key = prompt('รหัสพารามิเตอร์ใหม่ (สั้นๆ ไม่มีช่องว่าง เช่น Lys, Fat-B)\nใช้เป็นชื่อในกราฟและตาราง', sg.replace(/\s+/g, '-'));
+  if (key === null) return '';
+  key = key.trim().replace(/\s+/g, '-');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._\-]{0,19}$/.test(key)) { alert('รหัสใช้ได้เฉพาะ A-Z 0-9 . _ - (ไม่เกิน 20 ตัว)'); return ''; }
+  const dupe = NIR.PARAM_KEYS.find(k => k.toLowerCase() === key.toLowerCase());
+  const db = S.sepDb; db.params = db.params || [];
+  if (dupe) {   // มีอยู่แล้ว → แค่จำชื่อคอลัมน์นี้ให้ชี้ไปที่พารามิเตอร์เดิม
+    if (!confirm('มีพารามิเตอร์ ' + dupe + ' อยู่แล้ว — ให้คอลัมน์ "' + sg + '" ใช้เป็น ' + dupe + ' ใช่ไหม?')) return '';
+    let p = db.params.find(x => x.key === dupe);
+    if (!p) { p = { key: dupe, label: dupe, names: [] }; db.params.push(p); }
+    p.names = uniq((p.names || []).concat(names || []).filter(Boolean));
+    NIR.applyParams(db);
+  } else {
+    const label = prompt('ชื่อที่แสดง (เช่น Lysine)', key); if (label === null) return '';
+    const dec = prompt('ทศนิยมของค่า Diff (เว้นว่าง = 2)', '');
+    const p = { key, label: label.trim() || key, names: uniq((names || []).filter(Boolean)) };
+    if (dec !== null && dec.trim() !== '' && /^\d$/.test(dec.trim())) p.dec = +dec.trim();
+    db.params.push(p);
+    NIR.applyParams(db);
+  }
+  buildTargets();
+  try { await saveSep('Add parameter ' + (dupe || key)); }
+  catch (e) { busy(false); alert('บันทึกพารามิเตอร์ไม่สำเร็จ: ' + e.message); return ''; }
+  return dupe || key;
+}
+
 function renderFileList() {
   if (S.mode !== 'file' || !S.fileResults.length) { $('fileList').innerHTML = ''; return; }
   const label = { ilab: 'Smart iLab', mosaic: 'NIR (IQX / Foss)' };
   $('fileList').innerHTML = S.fileResults.map((r, i) => '<div class="fchip"><b>' + esc(r.file) + '</b><span>' + esc(r.rows[0] ? r.rows[0].origin : label[r.kind]) + ' · ใช้ ' + r.rows.length + ' / ' + r.total + ' แถว' + (r.dateOrder ? ' · วันที่แบบ ' + (r.dateOrder === 'mdy' ? 'เดือน/วัน/ปี' : 'วัน/เดือน/ปี') : '') +
-    (r.kind === 'ilab' ? ' (ข้าม ' + r.skipped + ' แถวที่ไม่มีค่า NIR)' : r.skipped ? ' (ข้าม ' + r.skipped + ')' : '') + '</span><button class="btn sm" data-rmf="' + i + '">✕</button></div>').join('') +
+    (r.kind === 'ilab' ? ' (ข้าม ' + r.skipped + ' แถวที่ไม่มีค่า NIR)' : r.skipped ? ' (ข้าม ' + r.skipped + ')' : '') + '</span><button class="btn sm" data-rmf="' + i + '">✕</button>' +
+    (r.unknownPars && r.unknownPars.length ? '<div class="note warn" style="margin-top:6px;flex-basis:100%">🆕 เจอพารามิเตอร์ที่ระบบยังไม่รู้จัก (ค่าคอลัมน์นี้ยังไม่ถูกนำเข้า): ' + uniq(r.unknownPars).map(p => '<button class="btn sm" data-addpar="' + esc(p) + '">➕ เพิ่ม ' + esc(p) + '</button>').join(' ') + '</div>' : '') + '</div>').join('') +
     '<button class="btn sm" id="btnClearFiles" style="margin-top:6px">ล้างไฟล์ทั้งหมด</button>';
   $('fileList').querySelectorAll('[data-rmf]').forEach(b => b.onclick = () => { S.fileResults.splice(+b.dataset.rmf, 1); if (!S.fileResults.length) clearImport(); else buildFilePreview(); });
   $('btnClearFiles').onclick = clearImport;
+  $('fileList').querySelectorAll('[data-addpar]').forEach(b => b.onclick = async () => {
+    const key = await addParamDialog(b.dataset.addpar, [b.dataset.addpar]);
+    if (!key) return;
+    S.fileResults = S.fileResults.map(r => { if (!r._table) return r; const n = NIR.parseSource(r._table, S.sepDb, r.file); Object.defineProperty(n, '_table', { value: r._table, enumerable: false }); return n; });
+    buildFilePreview(); toast('✅ เพิ่มพารามิเตอร์ ' + key + ' แล้ว — อ่านไฟล์ใหม่ให้แล้ว', 5000);
+  });
 }
 function clearImport() {
   S.fileResults = []; S.table = null; S.preview = []; S.mode = null;
@@ -2394,7 +2464,15 @@ function renderPreview(header) {
     const mapSel = (tg, c) => '<select data-map="' + c + '">' + TARGETS.map(([k, l]) => '<option value="' + k + '"' + (k === tg ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>';
     const ex = S.table[$('hasHeader').checked ? 1 : 0] || [];
     $('pvMap').innerHTML = header.map((hd, c) => '<div class="mapcol' + (S.mapping[c] ? ' used' : '') + '"><div class="h" title="' + esc(hd) + '">' + esc(hd) + '</div><div class="ex" title="' + esc(ex[c]) + '">' + esc(ex[c] || '·') + '</div>' + mapSel(S.mapping[c], c) + '</div>').join('');
-    $('pvMap').querySelectorAll('[data-map]').forEach(el => el.onchange = () => { S.mapping[+el.dataset.map] = el.value; buildPreview(); });
+    $('pvMap').querySelectorAll('[data-map]').forEach(el => el.onchange = async () => {
+      if (el.value === '__new') {
+        const c = +el.dataset.map, hd = String(header[c] || '').replace(/[\s_-]*(nir|wc|ref)\b/ig, '').trim();
+        const key = await addParamDialog(hd, [hd]);
+        if (!key) { el.value = S.mapping[c] || ''; return; }
+        S.mapping[c] = key + (/(^|[\s_\-(])(wc|ref)\b/i.test(header[c] || '') ? '|0' : '|1');
+      } else S.mapping[+el.dataset.map] = el.value;
+      buildPreview();
+    });
   }
   const flt = $('pvFilter').value;
   const show = r => flt === 'all' || (flt === 'problem' && isProblem(r)) || (flt === r.status) || (flt === 'on' && r.on);
@@ -3334,7 +3412,7 @@ async function runMigration(jsons) {
     if (!confirm('ย้ายข้อมูลจาก Excel เดิม ' + slim.length + ' แถว ขึ้นรูปแบบใหม่ (ครั้งแรกครั้งเดียว)?')) return;
     try {
       await writeFiles(files, 'Migrate from Excel (' + slim.length + ' rows)');
-      S.sepDb = sepDb; S.rows = slim; S.index = JSON.parse(files['data/index.json']); S.loaded = true; S.migrated = true;
+      S.sepDb = sepDb; S.rows = slim; S.index = JSON.parse(files['data/index.json']); S.loaded = true; S.migrated = true; NIR.applyParams(sepDb); buildTargets();
       $('globalNote').innerHTML = canWrite() ? '<div class="note ok" style="margin-bottom:12px">✅ ย้ายข้อมูลเรียบร้อย — Dashboard จะอ่านรูปแบบใหม่ภายใน 1–2 นาที</div>' : $('globalNote').innerHTML;
       refreshAll();
     } catch (e) { busy(false); alert('ไม่สำเร็จ: ' + e.message); }

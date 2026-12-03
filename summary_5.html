@@ -58,6 +58,16 @@ window.addEventListener('error', function (e) {
     { key: 'FFA',        label: 'FFA',        wc: 'FFA-WC',        nir: 'FFA-NIR',        u2: 'FFA2SEP2' },
   ];
   NIR.PARAM_KEYS = NIR.PARAMS.map(p => p.key);
+  // พารามิเตอร์ที่เพิ่มเองจากหน้า Import (เก็บใน sep.json → "params": [{key, label, names, dec}]) — ทุกหน้าอ่านจากที่เดียวกัน
+  NIR.applyParams = function (db) {
+    ((db && db.params) || []).forEach(p => {
+      if (!p || !p.key) return;
+      const ex = NIR.PARAMS.find(x => x.key === p.key);
+      if (ex) { ex.names = Array.from(new Set((ex.names || []).concat(p.names || []))); return; }   // พารามิเตอร์เดิม + ชื่อคอลัมน์อื่นที่ให้ชี้มา
+      NIR.PARAMS.push({ key: p.key, label: p.label || p.key, wc: p.key + '-WC', nir: p.key + '-NIR', u2: p.key + '2SEP', dec: p.dec, names: p.names || [], custom: true });
+      NIR.PARAM_KEYS = NIR.PARAMS.map(x => x.key);
+    });
+  };
 
   // ── ตัวช่วยทั่วไป ───────────────────────────────────────────────────────
   NIR.num = function (v) {
@@ -492,6 +502,7 @@ window.addEventListener('error', function (e) {
   NIR.loadAll = async function (base) {
     base = base || NIR.BASE_URL;
     const [sepDb, index] = await Promise.all([NIR.fetchJSON(base + 'sep.json'), NIR.fetchJSON(base + 'data/index.json')]);
+    NIR.applyParams(sepDb);
     const files = await Promise.all(index.files.map(f => NIR.fetchJSON(base + 'data/' + f).catch(() => ({ rows: [] }))));
     const rows = [].concat(...files.map(f => f.rows || []));
     return { sepDb, index, rows };
@@ -1686,7 +1697,7 @@ function serial2label(s){const d=new Date((parseInt(s)-25569)*86400*1000);return
 function serial2info(s){const d=new Date((parseInt(s)-25569)*86400*1000);return{month:d.toLocaleDateString('en-GB',{month:'long'}),year:d.getFullYear()};}
 
 // ── params ──────────────────────────────────────────────────────────────────
-const PARAMS_DEF=[
+let PARAMS_DEF=[
   {key:'M'},{key:'CP'},{key:'EE'},{key:'AH'},{key:'FIB'},{key:'ASH'},
   {key:'Ca'},{key:'P'},{key:'Aw'},{key:'NaCl'},{key:'PD'},{key:'TVBN'},
   {key:'Sand'},{key:'Starch'},{key:'BHT'},{key:'pH'},{key:'Fat-C'},{key:'FFA'},
@@ -1799,7 +1810,7 @@ async function loadData(){
   try{
     let allRows=[];
     if(NEW){
-      RECS=NIR.slimToLong(NEW.rows, NEW.sepDb).filter(r=>WIDE_MAP.some(m=>m.par===r.par));
+      RECS=NIR.slimToLong(NEW.rows, NEW.sepDb).filter(r=>NIR.PARAM_KEYS.includes(r.par));
     }
     else if(json.rows){
       allRows=[...json.rows];
@@ -1820,7 +1831,9 @@ async function loadData(){
       const k=[r.no,r.mon,r.sep,r.sample,r.prd,r.par].join('|');
       if(seenRec.has(k))return false;
       seenRec.add(k);return true;
-    });    try{const _u=JSON.parse(localStorage.getItem('nir_user')||'{}');const _p=_u.plants;if(_p&&_p.length>0)RECS=RECS.filter(r=>_p.includes(r.pla));}catch(e){}
+    });
+    // รายการพารามิเตอร์ = ชุดมาตรฐาน (รวมที่เพิ่มเองใน sep.json) + ที่เจอในข้อมูล → เพิ่มพารามิเตอร์ใหม่ไม่ต้องแก้หน้านี้
+    if(typeof NIR!=='undefined'){const _d=NIR.PARAMS.map(p=>({key:p.key})),_h=new Set(_d.map(p=>p.key));RECS.forEach(r=>{if(r.par&&!_h.has(r.par)){_h.add(r.par);_d.push({key:r.par});}});PARAMS_DEF=_d;}    try{const _u=JSON.parse(localStorage.getItem('nir_user')||'{}');const _p=_u.plants;if(_p&&_p.length>0)RECS=RECS.filter(r=>_p.includes(r.pla));}catch(e){}
     const monSet=new Map(),pla=new Set(),typ=new Set(),eqp=new Set(),src=new Set();
     RECS.forEach(r=>{if(r.mon)monSet.set(String(r.mon),1);if(r.pla)pla.add(r.pla);if(r.typ)typ.add(r.typ);if(r.eqp)eqp.add(r.eqp);if(r.src)src.add(r.src);});
     const ms=[...monSet.keys()].sort((a,b)=>parseInt(a)-parseInt(b));
@@ -3635,13 +3648,14 @@ function toggleAdjPanel(){
   panel.classList.add('open');
 }
 
-const ADJ_PARAMS=['M','CP','EE','AH','FIB','ASH','Ca','P','Aw','NaCl','PD','TVBN','Sand','Starch','BHT','pH','Fat-C','FFA'];
+const ADJ_PARAMS_BASE=['M','CP','EE','AH','FIB','ASH','Ca','P','Aw','NaCl','PD','TVBN','Sand','Starch','BHT','pH','Fat-C','FFA'];
+const adjParams=()=>PARAMS_DEF.map(p=>p.key).concat(ADJ_PARAMS_BASE).filter((k,i,a)=>a.indexOf(k)===i);
 
 function addAdjParam(par, val){
   const container=document.getElementById('cmAdjParams');
   const row=document.createElement('div');
   row.className='cm-adj-param-row';
-  const selHtml=`<select>${ADJ_PARAMS.map(p=>`<option value="${p}"${p===(par||_cmCurrentPar)?'selected':''}>${p}</option>`).join('')}</select>`;
+  const selHtml=`<select>${adjParams().map(p=>`<option value="${p}"${p===(par||_cmCurrentPar)?'selected':''}>${p}</option>`).join('')}</select>`;
   // input type="number" ไม่ยอมรับเครื่องหมาย "+" นำหน้า (ตาม HTML spec) ถ้าใส่ "+0.565" เบราว์เซอร์จะเคลียร์ค่าทิ้งเป็นค่าว่างทันที
   // จึงต้องตัด "+" ออกก่อนใส่ใน value ของ input (ค่าลบยังใส่ได้ปกติ ไม่ต้องตัด "-")
   const cleanVal=(val||'').toString().replace(/^\+/,'');
