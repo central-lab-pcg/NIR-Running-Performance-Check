@@ -1570,6 +1570,7 @@ html.fb .nb-switch button { border-radius: 11px; }
       <button class="btn" id="btnBulkPla">ตั้ง Plant / Eqp…</button>
       <button class="btn" id="btnSwapDM" title="สลับวันกับเดือนของแถวที่ติ๊ก เช่น 2026-09-11 → 2026-11-09">⇄ สลับวัน/เดือน</button>
       <button class="btn" id="btnFixDates" title="หาแถวที่วันที่ถูกอ่านสลับวัน/เดือน (ไฟล์ที่เซฟจาก Excel แบบ เดือน/วัน/ปี)">🗓️ ตรวจวันที่สลับ</button>
+      <button class="btn" id="btnTrash" title="ดูแถวที่ถูกลบ แล้วกู้คืนกลับมา">🗑️ ข้อมูลที่ลบ</button>
       <button class="btn" id="btnDupes" title="หาแถวที่ตัวอย่างเดียวกันถูกบันทึกซ้ำ (เวลาเขียนคนละแบบ)">🧹 ตรวจแถวซ้ำ</button>
       <select id="bulkSep" style="max-width:160px"><option value="">เปลี่ยน SEP เป็น…</option></select>
       <button class="btn" id="btnBulkSep">เปลี่ยน SEP แถวที่เลือก</button>
@@ -2841,11 +2842,11 @@ function renderData() {
 $('qData').oninput = renderData; $('qMonth').onchange = renderData; $('qNoPla').onchange = renderData; $('qPla').onchange = () => { $('qEqp').value = ''; $('qSrc').value = ''; $('qPrd').value = ''; renderData(); }; $('qEqp').onchange = renderData; $('qSrc').onchange = renderData; $('qPrd').onchange = renderData; $('qMis').onchange = renderData;
 $('btnBulkDel').onclick = async () => {
   if (!dataSel.size) { toast('ยังไม่ได้เลือกแถว'); return; }
-  if (!confirm('ลบ ' + dataSel.size + ' แถว?\n(กู้คืนได้จากประวัติใน GitHub)')) return;
+  if (!confirm('ลบ ' + dataSel.size + ' แถว?\n(กู้คืนได้ที่ปุ่ม 🗑️ ข้อมูลที่ลบ)')) return;
   const months = new Set(S.rows.filter(r => dataSel.has(String(r.no))).map(r => NIR.monthOf(r.d)));
   const backup = S.rows, backupDel = ((S.index && S.index.deleted) || []).slice();
   S.index = S.index || { files: [] };
-  S.index.deleted = backupDel.concat(S.rows.filter(r => dataSel.has(String(r.no))).map(r => ({ k: rowKey(r), no: r.no, at: new Date().toISOString(), by: nirUser() || 'ไม่ทราบชื่อ' })));
+  S.index.deleted = backupDel.concat(S.rows.filter(r => dataSel.has(String(r.no))).map(r => ({ k: rowKey(r), no: r.no, m: NIR.monthOf(r.d), at: new Date().toISOString(), by: nirUser() || 'ไม่ทราบชื่อ', row: JSON.parse(JSON.stringify(r)) })));   // เก็บทั้งแถวไว้กู้คืน
   S.rows = S.rows.filter(r => !dataSel.has(String(r.no)));
   try { await saveMonths([...months], 'Delete ' + dataSel.size + ' rows'); dataSel.clear(); toast('ลบแล้ว'); refreshAll(); }
   catch (e) { busy(false); S.rows = backup; S.index.deleted = backupDel; alert('ไม่สำเร็จ: ' + e.message); }
@@ -2900,6 +2901,7 @@ function histLines(r) {
   return (r.hist || []).map(h => {
     const parts = Object.keys(h.old || {}).filter(k => k !== 'v').map(k => (ED_LABEL[k] || k) + ' เดิม ' + (h.old[k] ?? '(ว่าง)'));
     Object.keys((h.old && h.old.v) || {}).forEach(p => { const o = h.old.v[p]; parts.push(p + ' เดิม ' + (o ? 'WC ' + (o[0] ?? '–') + ' / NIR ' + (o[1] ?? '–') : '(ว่าง)')); });
+    if (h.note) parts.unshift(h.note);
     return fmtAt(h.at) + ' · ' + h.by + ' — ' + parts.join(', ');
   }).reverse();
 }
@@ -3129,6 +3131,86 @@ $('btnSwapDM').onclick = async () => {
   try { await saveMonths([...months], 'Swap day/month (' + plan.length + ' rows)'); dataSel.clear(); toast('สลับวัน/เดือนแล้ว ' + plan.length + ' แถว'); refreshAll(); }
   catch (e) { busy(false); S.rows = JSON.parse(backup); S._learn = null; S._idx = null; alert('ไม่สำเร็จ: ' + e.message); }
 };
+// ── ข้อมูลที่ลบ / กู้คืน ──
+// แถวที่ลบหลังจากนี้เก็บทั้งแถวไว้ใน index.deleted[].row → กู้คืนได้ทันที
+// แถวที่ลบก่อนมีฟังก์ชันนี้ (ไม่มี row) → ดึงจากประวัติ GitHub: ไฟล์เดือนนั้น ณ commit ก่อนเวลาลบ
+async function fetchDeletedRow(t) {
+  if (t.row) return t.row;
+  const m = t.m || String(t.k || '').slice(0, 7); if (!/^\d{4}-\d{2}$/.test(m)) throw new Error('ไม่รู้เดือนของแถว No.' + t.no);
+  const R = NIR.REPO, path = 'data/' + m + '.json';
+  const cr = await fetch('https://api.github.com/repos/' + R.owner + '/' + R.repo + '/commits?sha=' + R.branch + '&path=' + encodeURIComponent(path) + '&until=' + encodeURIComponent(t.at) + '&per_page=1', { cache: 'no-store' });
+  if (!cr.ok) throw new Error('อ่านประวัติ GitHub ไม่ได้ (' + cr.status + (cr.status === 403 ? ' — เรียกบ่อยเกิน รอ 1 ชม.' : '') + ')');
+  const c = (await cr.json())[0]; if (!c) throw new Error('ไม่พบประวัติไฟล์ ' + path);
+  const fr = await fetch('https://raw.githubusercontent.com/' + R.owner + '/' + R.repo + '/' + c.sha + '/' + path, { cache: 'no-store' });
+  if (!fr.ok) throw new Error('อ่านไฟล์ย้อนหลังไม่ได้ (' + fr.status + ')');
+  const j = await fr.json(), rows = Array.isArray(j) ? j : (j.rows || []);
+  const r = rows.find(x => String(x.no) === String(t.no) && rowKey(x) === t.k) || rows.find(x => rowKey(x) === t.k) || rows.find(x => String(x.no) === String(t.no));
+  if (!r) throw new Error('ไม่พบแถว No.' + t.no + ' ในประวัติ');
+  return r;
+}
+const trashInfo = t => {
+  if (t.row) return t.row;
+  const p = String(t.k || '').split('|');   // k = วันที่|sample|PLANT
+  return { d: p[0], smp: p.slice(1, -1).join('|'), pla: p[p.length - 1] };
+};
+$('btnTrash').onclick = () => {
+  const dead = ((S.index && S.index.deleted) || []).map((t, i) => ({ t, i })).reverse();
+  if (!dead.length) { toast('ยังไม่มีข้อมูลที่ถูกลบ'); return; }
+  const h = '<div class="row" style="align-items:center"><div class="card-title" style="margin:0">🗑️ ข้อมูลที่ลบ (' + dead.length + ')</div><span class="spacer"></span><button class="btn sm" id="trX">✕</button></div>' +
+    '<div class="row" style="gap:8px;margin:10px 0"><input id="trQ" placeholder="ค้นหา No. / sample / product / คนลบ" style="flex:1"></div>' +
+    '<div class="tbl-wrap" style="max-height:420px"><table><thead><tr><th><input type="checkbox" id="trAll" style="width:auto"></th><th>No.</th><th>ลบเมื่อ</th><th>คนลบ</th><th>Plant</th><th>Eqp</th><th>Product</th><th>วันที่</th><th>Sample</th><th>หมายเหตุ</th></tr></thead><tbody>' +
+    dead.map(({ t, i }) => {
+      const r = trashInfo(t);
+      const note = (t.dupOf ? 'แถวซ้ำของ No.' + esc(t.dupOf) : '') + (t.row ? '' : (t.dupOf ? ' · ' : '') + 'ดึงจากประวัติ GitHub');
+      return '<tr data-trq="' + esc([t.no, r.smp, r.prd, r.pla, t.by].join(' ').toLowerCase()) + '"><td><input type="checkbox" class="trC" data-i="' + i + '" style="width:auto"></td>' +
+        '<td class="mono">' + esc(t.no) + '</td><td style="white-space:nowrap;font-size:11px">' + esc(fmtAt(t.at)) + '</td><td>' + esc(t.by || '') + '</td>' +
+        '<td>' + esc(r.pla || '') + '</td><td>' + esc(r.eqp || '') + '</td><td>' + esc(r.prd || '') + '</td><td class="mono" style="white-space:nowrap">' + esc(r.d || '') + '</td>' +
+        '<td style="font-size:11px;white-space:nowrap">' + esc(r.smp || '') + '</td><td style="font-size:11px;white-space:nowrap;color:var(--txt3)">' + note + '</td></tr>';
+    }).join('') +
+    '</tbody></table></div><div class="row" style="margin-top:12px"><span class="note" style="flex:1;font-size:12px">กู้คืนแล้วแถวกลับไปอยู่เดือนเดิม No. เดิม (ถ้า No. ถูกใช้ไปแล้วจะได้ No. ใหม่) และบันทึกในประวัติแถวว่าใครกู้คืน</span><button class="btn" id="trCancel">ปิด</button><button class="btn primary" id="trOk">♻️ กู้คืนที่เลือก</button></div>';
+  const close = modalOpen(h);
+  const boxes = () => [...document.querySelectorAll('.trC')];
+  const cnt = () => { $('trOk').textContent = '♻️ กู้คืนที่เลือก (' + boxes().filter(b => b.checked).length + ')'; };
+  boxes().forEach(b => b.onchange = cnt); cnt();
+  $('trAll').onchange = e => { boxes().forEach(b => { if (b.closest('tr').style.display !== 'none') b.checked = e.target.checked; }); cnt(); };
+  $('trQ').oninput = e => { const q = e.target.value.trim().toLowerCase(); document.querySelectorAll('[data-trq]').forEach(tr => tr.style.display = !q || tr.dataset.trq.includes(q) ? '' : 'none'); };
+  $('trX').onclick = close; $('trCancel').onclick = close;
+  $('trOk').onclick = async () => {
+    const idx = boxes().filter(b => b.checked).map(b => +b.dataset.i);
+    if (!idx.length) { toast('ยังไม่ได้เลือกแถว'); return; }
+    if (!confirm('กู้คืน ' + idx.length + ' แถว?')) return;
+    busy(true, 'กำลังกู้คืน…');
+    const got = [], fail = [], skip = [];
+    for (const i of idx) {
+      const t = S.index.deleted[i];
+      try {
+        const r = JSON.parse(JSON.stringify(await fetchDeletedRow(t)));
+        if (S.rows.some(x => rowKey(x) === rowKey(r))) { skip.push(t.no); continue; }   // มีแถวนี้อยู่แล้ว (นำเข้าใหม่ไปแล้ว)
+        got.push({ i, r });
+      } catch (e) { fail.push('No.' + t.no + ': ' + e.message); }
+    }
+    if (!got.length) { busy(false); alert('ไม่มีแถวที่กู้คืนได้' + (skip.length ? '\nมีอยู่ในระบบแล้ว: No.' + skip.join(', ') : '') + (fail.length ? '\n' + fail.join('\n') : '')); return; }
+    const backup = S.rows, backupDel = S.index.deleted.slice();
+    let maxNo = S.rows.reduce((m, r) => Math.max(m, +r.no || 0), 0);
+    const by = nirUser() || 'ไม่ทราบชื่อ', at = new Date().toISOString(), months = new Set(), drop = new Set(got.map(g => g.i));
+    const add = got.map(({ i, r }) => {
+      const t = S.index.deleted[i];
+      let note = 'กู้คืน (ลบโดย ' + (t.by || '?') + ' ' + fmtAt(t.at) + ')';
+      if (S.rows.some(x => String(x.no) === String(r.no))) { note += ' · No. เดิม ' + r.no; r.no = ++maxNo; }
+      (r.hist = r.hist || []).push({ at, by, old: {}, note });
+      months.add(NIR.monthOf(r.d)); return r;
+    });
+    S.rows = S.rows.concat(add);
+    S.index.deleted = S.index.deleted.filter((_, i) => !drop.has(i));
+    close();
+    try {
+      await saveMonths([...months], 'Restore ' + add.length + ' deleted rows');
+      S._idx = null; refreshAll();
+      toast('♻️ กู้คืนแล้ว ' + add.length + ' แถว', 5000);
+      if (skip.length || fail.length) alert((skip.length ? 'ข้าม (มีในระบบแล้ว): No.' + skip.join(', ') + '\n' : '') + (fail.length ? 'กู้ไม่ได้:\n' + fail.join('\n') : ''));
+    } catch (e) { busy(false); S.rows = backup; S.index.deleted = backupDel; S._idx = null; alert('ไม่สำเร็จ: ' + e.message); }
+  };
+};
 $('btnDupes').onclick = () => {
   const list = duplicateRows();
   if (!list.length) { toast('ไม่พบแถวซ้ำ ✓'); return; }
@@ -3156,13 +3238,13 @@ $('btnDupes').onclick = () => {
   $('dpOk').onclick = async () => {
     const pick = boxes().filter(b => b.checked).map(b => list[+b.dataset.i]);
     if (!pick.length) { toast('ยังไม่ได้ติ๊กแถว'); return; }
-    if (!confirm('ลบแถวซ้ำ ' + pick.length + ' แถว?\n(บันทึกคนลบไว้ใน index · กู้คืนได้จากประวัติใน GitHub)')) return;
+    if (!confirm('ลบแถวซ้ำ ' + pick.length + ' แถว?\n(บันทึกคนลบไว้ · กู้คืนได้ที่ปุ่ม 🗑️ ข้อมูลที่ลบ)')) return;
     const del = new Set(pick.map(x => x.r));   // ลบตามแถวจริง (บางแถวเก่ามี No. ซ้ำกัน)
     const months = new Set(pick.map(x => NIR.monthOf(x.r.d)));
     const backup = S.rows, backupDel = ((S.index && S.index.deleted) || []).slice();
     S.index = S.index || { files: [] };
     const by = nirUser() || 'ไม่ทราบชื่อ', at = new Date().toISOString();
-    S.index.deleted = backupDel.concat(pick.map(({ r, keep }) => ({ k: rowKey(r), no: r.no, at, by, dupOf: keep.no })));
+    S.index.deleted = backupDel.concat(pick.map(({ r, keep }) => ({ k: rowKey(r), no: r.no, m: NIR.monthOf(r.d), at, by, dupOf: keep.no, row: JSON.parse(JSON.stringify(r)) })));
     S.rows = S.rows.filter(r => !del.has(r));
     close();
     try { await saveMonths([...months], 'Remove ' + pick.length + ' duplicate rows'); S._idx = null; toast('ลบแถวซ้ำแล้ว ' + pick.length + ' แถว'); refreshAll(); }
