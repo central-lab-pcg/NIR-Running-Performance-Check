@@ -3412,6 +3412,7 @@ html table.sum td.td-product{border-right:2px solid #7d879c !important}
             <div class="cm-adj-params" id="cmAdjParams"></div>
             <button class="cm-adj-add-btn" onclick="addAdjParam()">+ เพิ่ม Parameter</button>
             <div class="cm-adj-user-row">
+              <input type="date" id="cmAdjDate" title="วันที่ปรับ Bias (ค่าเริ่มต้น = วันนี้ · เปลี่ยนได้ถ้าบันทึกย้อนหลัง)" style="width:auto">
               <input type="text" id="cmAdjUser" placeholder="ชื่อผู้บันทึก">
               <button class="cm-adj-save-btn" id="cmAdjSaveBtn" onclick="doAdjustBias()">💾 บันทึก Adjust Bias</button>
             </div>
@@ -3505,7 +3506,9 @@ async function openChartModal(el){
     const selPla0=document.getElementById('fPlant')?.value||'';
     const prevD=await cLoad(_cmCurrentPrd,_cmCurrentMon,selEqp0,selSrc0,selPla0);
     if(prevD&&Array.isArray(prevD.biasAdj)){
-      const entry=prevD.biasAdj.find(p=>p.par===det.par);
+      // ปรับได้หลายครั้งในเดือนเดียว (กลางเดือน + สิ้นเดือน) → รวมจุดของทุกครั้งของพารามิเตอร์นี้
+      const _ents=prevD.biasAdj.filter(p=>p.par===det.par);
+      const entry=_ents.length?{..._ents[_ents.length-1],points:[...new Set(_ents.flatMap(e=>e.points||[]))],months:[...new Set(_ents.flatMap(e=>e.months||[]))]}:null;
       if(entry){
         let matchedAny=false;
         if(Array.isArray(entry.points)&&entry.points.length){
@@ -3645,6 +3648,8 @@ function toggleAdjPanel(){
     const uname=getCurrentUserName();
     if(uname) userEl.value=uname;
   }
+  const dEl=document.getElementById('cmAdjDate');
+  if(dEl){const t=new Date();dEl.value=t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0');}
   panel.classList.add('open');
 }
 
@@ -3700,26 +3705,33 @@ async function doAdjustBias(){
   let prevD=null;
   try{ prevD=await cLoad(prd,mon,selEqp,selSrc,selPla); }catch(e){}
   const prevBiasAdj=(prevD&&Array.isArray(prevD.biasAdj))?prevD.biasAdj:[];
-  const mergedBiasAdj=[...prevBiasAdj];
+  // เก็บ "ทุกครั้ง" ที่ปรับ (กลางเดือน + สิ้นเดือน ฯลฯ) แยกรายการพร้อมวันที่ — ไม่ทับครั้งก่อน
+  // ยกเว้นพารามิเตอร์เดียวกัน "วันเดียวกัน" = แก้ค่าที่เพิ่งบันทึก → แทนที่รายการนั้น
+  // รายการเก่า (ก่อนมีวันที่ต่อรายการ) ใช้วันที่บันทึกของ Correction เดิมเป็นวันที่ของมัน
+  const _now=new Date(), _p2=n=>String(n).padStart(2,'0');
+  const _pick=(document.getElementById('cmAdjDate')||{}).value||'';
+  const todayISO=/^\d{4}-\d{2}-\d{2}$/.test(_pick)?_pick:(_now.getFullYear()+'-'+_p2(_now.getMonth()+1)+'-'+_p2(_now.getDate()));   // วันที่ปรับ (เลือกย้อนหลังได้)
+  const savedAtTxt=_p2(_now.getDate())+'/'+_p2(_now.getMonth()+1)+'/'+_now.getFullYear()+' '+_p2(_now.getHours())+':'+_p2(_now.getMinutes());
+  const prevAt=(()=>{const m=String(prevD&&prevD.savedAt||'').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);return m?m[3]+'-'+_p2(m[2])+'-'+_p2(m[1]):'';})();
+  const mergedBiasAdj=prevBiasAdj.map(p=>p.at?p:{...p,at:prevAt||todayISO,user:p.user||(prevD&&prevD.user)||''});
   params.forEach(np=>{
-    const idx=mergedBiasAdj.findIndex(p=>p.par===np.par);
+    const idx=mergedBiasAdj.findIndex(p=>p.par===np.par&&p.at===todayISO);
+    const ent={...np,at:todayISO,savedAt:savedAtTxt,user,months:selectedMons,points:selectedPoints};
     if(idx>=0){
-      const prevMons=Array.isArray(mergedBiasAdj[idx].months)?mergedBiasAdj[idx].months:[];
-      const prevPoints=Array.isArray(mergedBiasAdj[idx].points)?mergedBiasAdj[idx].points:[];
-      mergedBiasAdj[idx]={...np,
-        months:[...new Set([...prevMons,...selectedMons])],
-        points:[...new Set([...prevPoints,...selectedPoints])]
-      };
-    } else {
-      mergedBiasAdj.push({...np,months:selectedMons,points:selectedPoints});
-    }
+      const o=mergedBiasAdj[idx];
+      ent.months=[...new Set([...(o.months||[]),...selectedMons])];
+      ent.points=[...new Set([...(o.points||[]),...selectedPoints])];
+      mergedBiasAdj[idx]=ent;
+    } else mergedBiasAdj.push(ent);
   });
+  mergedBiasAdj.sort((a,b)=>String(a.at).localeCompare(String(b.at)));
 
-  // สร้างข้อความใหม่: คงบรรทัดอื่นๆ ที่ผู้ใช้เคยพิมพ์เอง แล้วสร้างบรรทัด "Adjust Bias" ใหม่ทั้งหมด
-  // จาก mergedBiasAdj (แต่ละ parameter จะปรากฏแค่ครั้งเดียว ด้วยค่าล่าสุด ไม่ซ้ำ/ไม่ทับ parameter อื่น)
+  // ข้อความ: คงบรรทัดที่ผู้ใช้พิมพ์เอง + บรรทัด "Adjust Bias" ทุกครั้ง (มีวันที่กำกับเมื่อพารามิเตอร์นั้นปรับมากกว่า 1 ครั้ง)
   const prevText=(prevD&&prevD.text)?prevD.text:'';
   const otherLines=prevText.split('\n').filter(line=>!/^Adjust Bias\s+[A-Za-z\-]+\s+[+\-]/.test(line.trim()));
-  const biasLines=mergedBiasAdj.map(({par,val})=>`Adjust Bias ${par} ${val>=0?'+':''}${val.toFixed(3)}`);
+  const _cnt={}; mergedBiasAdj.forEach(p=>{_cnt[p.par]=(_cnt[p.par]||0)+1;});
+  const _dm=iso=>{const m=String(iso||'').match(/^\d{4}-(\d{2})-(\d{2})/);return m?m[2]+'/'+m[1]:'';};
+  const biasLines=mergedBiasAdj.map(({par,val,at})=>`Adjust Bias ${par} ${val>=0?'+':''}${(+val).toFixed(3)}`+(_cnt[par]>1&&at?` (${_dm(at)})`:''));
   const finalText=[...otherLines,...biasLines].filter(Boolean).join('\n');
 
   const btn=document.getElementById('cmAdjSaveBtn');

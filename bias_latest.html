@@ -1541,10 +1541,23 @@ function getAllEvents(){
     const params={};
     if(Array.isArray(v.biasAdj)&&v.biasAdj.length){
       // ข้อมูลใหม่: ใช้ biasAdj ที่ Summary บันทึกเป็นโครงสร้างโดยตรง
-      v.biasAdj.forEach(({par,val})=>{
+      // Summary เก็บทุกครั้งที่ปรับในเดือนเดียวกัน (กลางเดือน + สิ้นเดือน) แยกรายการพร้อมวันที่ (at)
+      // → แยกเป็นเหตุการณ์ตามวันที่ ให้ Bias สะสมถูกต้องและประวัติเห็นครบทุกครั้ง
+      const byDate={};
+      v.biasAdj.forEach(({par,val,at,user})=>{
         const n=toBiasNumber(val);
-        if(par&&n!==null) params[par]=n;
+        if(!par||n===null) return;
+        const d=(/^\d{4}-\d{2}-\d{2}$/.test(at||''))?at:date;
+        (byDate[d]=byDate[d]||{params:{},user:''}).params[par]=n;
+        if(user) byDate[d].user=user;
       });
+      const ds=Object.keys(byDate).sort();
+      if(ds.length>1||(ds.length===1&&ds[0]!==date)){
+        ds.forEach(d=>evts.push({date:d,month:d.slice(0,7),product:prd,label,params:byDate[d].params,is_install:false,
+          adjuster:byDate[d].user||v.user||'',note:text,reviewer:'',type_val:v.type_val||'',_src:'correction',_corrKey:k}));
+        return;
+      }
+      if(ds.length) Object.assign(params,byDate[ds[0]].params);
     }
 
     // ── Legacy Correction: ดึงข้อมูลเก่า JUN/JUL จาก Summary ────────────────
