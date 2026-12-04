@@ -2539,7 +2539,7 @@ function switchView(v) {
 // =====================================================
 // RAW DATA TABLE
 // =====================================================
-const RAW_PARAMS_WIDE = [
+const RAW_PARAMS_BASE = [
   {key:'M',     label:'M'},
   {key:'CP',    label:'CP'},
   {key:'EE',    label:'EE'},
@@ -2559,6 +2559,14 @@ const RAW_PARAMS_WIDE = [
   {'key':'Fat-C','label':'Fat-C'},
   {'key':'FFA','label':'FFA'},
 ];
+// คอลัมน์ Raw Data = ชุดมาตรฐาน (ป้ายสั้น) + ทุกพารามิเตอร์ในระบบ (PARAMS_DEF รวมที่เพิ่มเองใน sep.json และที่เจอในข้อมูล)
+// → เพิ่มพารามิเตอร์ใหม่แล้ว Raw Data / Export ขึ้นตามเอง ไม่ต้องแก้หน้านี้
+function rawParamsWide(){
+  const out = RAW_PARAMS_BASE.slice(), have = new Set(out.map(p => p.key));
+  (PARAMS_DEF || []).forEach(p => { if (!have.has(p.key)) { have.add(p.key); out.push({ key: p.key, label: p.label || p.key }); } });
+  if (RAW && RAW.params) RAW.params.forEach(k => { if (k && !have.has(k)) { have.add(k); out.push({ key: k, label: k }); } });
+  return out;
+}
 
 // คอลัมน์จะถือว่า "มีข้อมูล" ก็ต่อเมื่อมีอย่างน้อย 1 แถวที่มีค่า WC หรือ NIR จริง (ไม่ใช่แค่มีแถว param อยู่)
 function hasParamData(rows, p) {
@@ -2636,7 +2644,7 @@ function applyRawFilters(rows) {
 function renderRawTable() {
   if(!RAW) return;
   let rows = applyRawFilters(buildRawWide());
-  const activePars = RAW_PARAMS_WIDE.filter(p => hasParamData(rows, p));
+  const activePars = rawParamsWide().filter(p => hasParamData(rows, p));
 
   if(rawSortCol !== null) {
     rows = [...rows].sort((a,b) => {
@@ -3010,7 +3018,7 @@ function exportRawPDF() {
   if(!RAW) return;
   const { jsPDF } = window.jspdf;
   const rows = applyRawFilters(buildRawWide());
-  const activePars = RAW_PARAMS_WIDE.filter(p => hasParamData(rows, p));
+  const activePars = rawParamsWide().filter(p => hasParamData(rows, p));
   const DEC = {'ASH':1,'Ca':3,'P':3};
   const fmt = (v, pk) => v != null && !isNaN(v) ? parseFloat(v).toFixed(DEC[pk]??2) : '';
   const f = getFilters();
@@ -3205,7 +3213,7 @@ function exportRawPDF() {
 function exportExcel() {
   if(!RAW) return;
   const rows = applyRawFilters(buildRawWide());
-  const activePars = RAW_PARAMS_WIDE.filter(p => hasParamData(rows, p));
+  const activePars = rawParamsWide().filter(p => hasParamData(rows, p));
   const DEC = {'ASH':1,'Ca':3,'P':3};
   const fmt = (v, pk) => v != null && !isNaN(v) ? parseFloat(parseFloat(v).toFixed(DEC[pk]??2)) : '';
 
@@ -3300,7 +3308,7 @@ function exportExcel() {
 function exportCSV() {
   if(!RAW) return;
   const rows = applyRawFilters(buildRawWide());
-  const activePars = RAW_PARAMS_WIDE.filter(p => hasParamData(rows, p));
+  const activePars = rawParamsWide().filter(p => hasParamData(rows, p));
   const DEC = {'ASH':1,'Ca':3,'P':3};
   const fmt = (v,pk) => v != null && !isNaN(v) ? parseFloat(v).toFixed(DEC[pk]??2) : '';
   const headers = ['No.','Month','Plant','Product','Sample'];
