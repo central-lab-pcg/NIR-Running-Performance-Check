@@ -421,6 +421,23 @@ window.addEventListener('error', function (e) {
     const fam = NIR.PRODUCT_FAMILIES[sp];
     return /mix\s*-?\s*2|\bmix\b/.test(t) ? fam[1] : fam[0];
   };
+  // วัตถุดิบ (RM) จากตัวอักษรในช่อง Product Name — ไม่ดูเลขนำหน้า (เลขแต่ละเครื่อง/ประเภทความหมายไม่ตรงกัน)
+  //   "05 SBM DH (กากถั่วเหลือง) -บด" → SBM · "08 BRP (ปลายข้าวนึ่ง)" → BR,P · "14 RB S" → RB,S
+  //   "09 CAS-PL+CAS-C มันอัดเม็ด" → CAS-C,PL · "18 Wheat Product" → WP
+  NIR.rmFromName = function (pn, extra) {
+    let head = String(pn || '').replace(/^\s*\d+[\s._-]*/, '');
+    head = head.split(/[(\u0E00-\u0E7F]|\s-\s*|\s+-(?=\S)/)[0].trim().toUpperCase();
+    if (!head) return '';
+    const syn = [[/WHEAT\s*-?\s*P(RODUCT|OLLARD)?\b/, 'WP'], [/\bCAS/, 'CAS-C,PL'], [/BROKEN\s*RICE/, 'BR,P'], [/SALMON|SKIPJACK|TUNA|FISH\s*MEAL/, 'FM'], [/FEATHER/, 'HFEM'], [/CHICKEN\s*OIL/, 'CKO'], [/YELLOW\s*CORN/, 'YC']];
+    for (const [re, p] of syn) if (re.test(head)) return p;
+    const cmp = x => String(x).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const known = [...new Set(Object.keys(NIR.DEFAULT_ALIASES).filter(k => /^(nir|ilab):/.test(k)).map(k => NIR.DEFAULT_ALIASES[k]).concat(extra || []))].filter(Boolean);
+    const byC = new Map(); known.forEach(k => { const c = cmp(k); if (c && !byC.has(c)) byC.set(c, k); });
+    if (byC.has(cmp(head))) return byC.get(cmp(head));
+    const toks = head.split(/[\s,+/]+/).filter(Boolean);
+    for (let n = toks.length - 1; n >= 1; n--) { const c = cmp(toks.slice(0, n).join('')); if (byC.has(c)) return byC.get(c); }
+    return '';
+  };
   NIR.guessProduct = function (text) {
     let { code, mix, word } = NIR.extractProductCode(text);
     if (!code && word) ({ code, mix } = NIR.extractProductCode(String(text).replace(/^[^A-Za-z]*[A-Za-z]+[\s_\-]*/, '')));   // "DO_18ECA" → 18ECA
@@ -589,6 +606,7 @@ window.addEventListener('error', function (e) {
     const kind = NIR.detectSource(header);
     const col = name => header.indexOf(name);
     const inst = NIR.instruments(db);
+    const setPrds = Object.values((db && db.sets) || {}).map(x => x.prd).concat(((db && db.rules) || []).map(x => x.prd));   // Product ที่มี SEP ใช้เทียบชื่อ RM
     const out = { kind, rows: [], wc: new Map(), skipped: 0, total: table.length - 1, file: fileName || '' };
     if (!kind) return out;
 
@@ -675,15 +693,18 @@ window.addEventListener('error', function (e) {
       const ls = splitLabSeq(labId);
       const sn = String(r[iSN] || '').trim();
       const pn = String(r[iPN] || '').trim();
-      const num = pn.match(/^(\d{1,3})\s/);
-      // Rayong FG: Product = ชื่อในช่อง Product Name (เลขนำหน้าคนละชุดกับเครื่อง 169) · Sample = Sample Number (E) + Analysis Time (A)
-      const rayFG = !!(cfg && cfg.pla === 'Rayong' && cfg.typ === 'FG');
+      const cls0 = iCls >= 0 ? String(r[iCls] || '').toUpperCase() : '';
+      // Product อ่านจาก "ตัวอักษร" ในช่อง Product Name ไม่ใช้เลขนำหน้า (เลข 05 ของ RM = SBM แต่ของ FG = Aqua Food)
+      //   FG → ชนิดสัตว์ + Kibble/Mix2 · RM → รหัสวัตถุดิบ (SBM, CGM, BR,P …)
+      const rayFG = !!(cfg && cfg.pla === 'Rayong' && cfg.typ === 'FG');   // Rayong FG: Sample = Sample Number (E) + Analysis Time (A)
+      const nameTyp = cls0 === 'FG' ? 'FG' : (cfg ? cfg.typ : '');
+      const byName = nameTyp === 'FG' ? NIR.productFromName(pn) : (NIR.rmFromName(pn, setPrds) || (nameTyp ? '' : NIR.productFromName(pn)));
       const smp = ((rayFG ? sn : (labId || sn)) + ' ' + time).trim();
-      const cls = iCls >= 0 ? String(r[iCls] || '').toUpperCase() : '';
+      const cls = cls0;
       out.rows.push({
         origin: (cfg && cfg.name) || ('NIR ' + serial), k: 'nir:' + serial + ':' + smp, lab: ls ? ls.lab : '', seq: ls ? ls.seq : 0,
-        prdKey: rayFG ? 'nir:' + serial + ':' + pn.toLowerCase().replace(/\s+/g, ' ') : num ? 'nir:' + num[1].padStart(2, '0') : 'nir:' + pn.toLowerCase(), prdName: pn,
-        pnProduct: rayFG ? NIR.productFromName(pn) : '',
+        prdKey: 'nir:' + serial + ':' + pn.toLowerCase().replace(/\s+/g, ' '), prdName: pn,   // จำตามชื่อเต็มของเครื่องนั้น (ไม่ใช่เลข)
+        pnProduct: byName,
         prdHint: iNm >= 0 ? String(r[iNm] || '').trim() : '',
         smp, det: '', d: NIR.parseDate(time, dateOrder),
         pla: cfg ? cfg.pla : '', typ: cls === 'FG' ? 'FG' : (cfg ? cfg.typ : ''), eqp: cfg ? cfg.eqp : '', src: cfg ? cfg.src : '',
@@ -2084,6 +2105,30 @@ function productLearner() {
   return S._learn;
 }
 
+// ประเภทของ Product (FG/RM/WF/POC) จากข้อมูลที่บันทึกแล้ว (ส่วนใหญ่เป็นแบบไหน)
+function prdTypeOf(prd) {
+  if (!S._ptyp || S._ptypN !== S.rows.length) {
+    const c = {}; S.rows.forEach(r => { if (!r.prd || !r.typ) return; const p = NIR.normProduct(r.prd); (c[p] = c[p] || {})[r.typ] = (c[p][r.typ] || 0) + 1; });
+    S._ptyp = {}; Object.keys(c).forEach(p => { S._ptyp[p] = Object.keys(c[p]).sort((a, b) => c[p][b] - c[p][a])[0]; }); S._ptypN = S.rows.length;
+  }
+  return S._ptyp[NIR.normProduct(prd)] || '';
+}
+// เลขนำหน้า Product Name ("05 ...") แต่ละประเภทความหมายต่างกัน: RM 05 = SBM แต่ FG 05 = Aqua Food
+// → จำแยกตามประเภทเครื่อง (nir:RM:05 / nir:FG:05) · ของเก่า (nir:05) ใช้ได้เฉพาะเมื่อ Product เป็นประเภทเดียวกับเครื่อง
+function resolveTyped(db, r) {
+  const m = String(r.prdKey || '').match(/^nir:(\d+)$/);
+  if (!m || !r.typ) return NIR.resolveProduct(db, r.prdKey, r.prdHint);
+  const a = NIR.aliases(db), sk = 'nir:' + r.typ + ':' + m[1];
+  r.prdKey = sk;   // บันทึก/จำครั้งต่อไปแบบแยกประเภท
+  if (a[sk]) return a[sk];
+  for (const v of [(db && db.aliases || {})['nir:' + m[1]], NIR.DEFAULT_ALIASES['nir:' + m[1]]]) {
+    if (!v) continue;
+    const t = prdTypeOf(v);
+    if (!t || t === r.typ) return v;
+  }
+  return NIR.resolveProduct(db, '', r.prdHint);
+}
+
 function buildFilePreview() {
   const db = S.sepDb;
   // ค่า WC จาก Smart iLab (ทั้งในชุดไฟล์นี้และที่เคยบันทึกไว้) ใช้เติมให้แถว QC ที่ Ref ว่าง
@@ -2103,7 +2148,7 @@ function buildFilePreview() {
     if (r.origin !== 'Smart iLab' && !r.instKnown) {
       r.newInst = true; r.pla = D.pla; r.typ = r.typ || D.typ; r.eqp = D.eqp; r.src = D.src;
     }
-    r.prd = NIR.resolveProduct(db, r.prdKey, r.prdHint) || (r.pnProduct ? '' : NIR.resolveProduct(db, '', r.prdName));
+    r.prd = resolveTyped(db, r) || (r.pnProduct ? '' : NIR.resolveProduct(db, '', r.prdName));
     if (!r.prd && r.pnProduct) { r.prd = r.pnProduct; r.prdGuess = { prd: r.pnProduct, rule: 'Product Name: ' + r.prdName, code: '', byName: true }; }
     if (!r.prd) {   // ชื่อตรงตัวไม่เจอ → เดาจากรูปแบบรหัส (อาหารสัตว์สำเร็จรูป)
       const g = NIR.guessProductAny([r.prdHint, r.prdName, r.smp, r.det], productLearner(), r.typ);
