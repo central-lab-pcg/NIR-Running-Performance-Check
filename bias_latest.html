@@ -1011,7 +1011,8 @@ async function syncSummaryCorrectionsOnly(){
   if(sig===SUMMARY_CORR_SIGNATURE) return false;
   SUMMARY_CORR_SIGNATURE=sig;
   // merge: ฐานเดิมของหน้า Bias (Bin B) + ข้อมูลล่าสุดจาก Summary ทับ (ไม่ใช่แทนที่ทั้งก้อน)
-  RAW_CORR=Object.assign({},OWN_CORR_BASE,latest);
+  // Summary คือที่หลักของ Correction → ใช้ของ Summary อย่างเดียว (รายการที่ลบในหน้า Summary จะหายจากหน้านี้ด้วย)
+  RAW_CORR=latest;
   render();
   return true;
 }
@@ -1050,7 +1051,10 @@ async function fetchMerged(){
   // เก็บ correction "ของหน้า Bias เอง" (ก่อน merge กับ Summary) ไว้เป็นฐาน
   // ให้ตัว sync ทุก 10 วิ (syncSummaryCorrectionsOnly) ใช้ merge ต่อได้โดยไม่เขียนทับหาย
   OWN_CORR_BASE=merged.corrections||{};
-  merged.corrections=Object.assign({},merged.corrections||{},normalizeSummaryCorrections(summaryCorr||{}));
+  // ดึงจาก Summary สำเร็จ → ใช้ของ Summary อย่างเดียว (สำเนาเก่าใน Bin B ที่ถูกลบใน Summary ไปแล้วจะไม่โผล่กลับมา)
+  // ดึงไม่สำเร็จ (ได้ค่าว่าง) → ใช้สำเนาใน Bin B ไปก่อน กันหน้าว่าง
+  const _sc=normalizeSummaryCorrections(summaryCorr||{});
+  merged.corrections=Object.keys(_sc).length?_sc:(merged.corrections||{});
   return merged;
 }
 
@@ -1671,7 +1675,7 @@ function showHist(key){
         <button onclick="quickDeleteRecord('${h._id}')" style="font-size:10px;padding:2px 8px;border:1px solid #fca5a5;border-radius:5px;background:#fef2f2;color:#dc2626;cursor:pointer;font-weight:600;margin-left:4px">🗑️ ลบ</button>`;
     } else if(canDeleteCorr){
       // encodeURIComponent เพราะ key มีอักขระ ':' และตัวอักษรพิเศษที่ทำให้ single-quote string ใน onclick พังได้
-      editBtn=`<button onclick="quickDeleteCorrection('${encodeURIComponent(h._corrKey)}')" style="font-size:10px;padding:2px 8px;border:1px solid #fca5a5;border-radius:5px;background:#fef2f2;color:#dc2626;cursor:pointer;font-weight:600" title="ลบ Correction ทั้งรายการ (ทุก Parameter ที่บันทึกไว้พร้อมกัน)">🗑️ ลบ</button>`;
+      editBtn=`<button onclick="quickDeleteCorrection('${encodeURIComponent(h._corrKey)}','${h.date||''}','${encodeURIComponent(param)}')" style="font-size:10px;padding:2px 8px;border:1px solid #fca5a5;border-radius:5px;background:#fef2f2;color:#dc2626;cursor:pointer;font-weight:600" title="ลบ Correction ทั้งรายการ (ทุก Parameter ที่บันทึกไว้พร้อมกัน)">🗑️ ลบ</button>`;
     }
     if(h.install) return `<tr style="background:#f5f3ff">
       <td style="padding:7px 12px;font-family:monospace;font-size:11px;color:#94a3b8">${dStr}</td>
@@ -3124,13 +3128,54 @@ async function quickDeleteRecord(id){
 // ลบ Correction (จาก Summary Report) ตรงจากหน้าประวัติของหน้านี้
 // หมายเหตุ: correction 1 รายการอาจรวมหลาย Parameter ไว้ในข้อความเดียวกัน (เช่น "Adjust Bias EE +0.331, M -0.407")
 // การลบจะลบ "ทั้งรายการ" (ทุก Parameter ที่บันทึกไว้พร้อมกัน) ไม่ใช่ลบเฉพาะ Parameter เดียวที่กำลังดูอยู่ — เหมือนกับปุ่มลบในหน้า Summary Report
-async function quickDeleteCorrection(encodedKey){
-  const key=decodeURIComponent(encodedKey);
-  if(!confirm('ต้องการลบ Correction นี้? (จะลบทุก Parameter ที่บันทึกไว้พร้อมกันในรายการนี้ทั้งหมด) การลบไม่สามารถกู้คืนได้'))return;
+// Correction เก็บอยู่ 2 ที่: ที่หลักคือ KV "summary" (หน้า Summary เป็นคนบันทึก) + สำเนาใน Bin B ของหน้านี้
+// เดิมลบแค่ใน Bin B → พอโหลดใหม่ก็ดึงจาก Summary กลับมา "ลบแล้วไม่ออก"
+// ตอนนี้ลบที่ KV summary ก่อน แล้วค่อยลบสำเนาใน Bin B
+// และลบเฉพาะ "ครั้งที่กด" (วันที่ + พารามิเตอร์นั้น) — ถ้าเดือนนั้นปรับหลายครั้ง ครั้งอื่นยังอยู่ · ไม่เหลือแล้ว = ลบทั้งรายการ
+function _corrDrop(v, date, par){
+  if(!v) return null;
+  if(!Array.isArray(v.biasAdj)||!v.biasAdj.length||!date) return null;          // ข้อมูลเก่าแบบข้อความล้วน → ลบทั้งรายการ
+  const corrDate=(()=>{const m=String(v.savedAt||'').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);return m?m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0'):'';})();
+  const keep=v.biasAdj.filter(e=>{const d=/^\d{4}-\d{2}-\d{2}$/.test(e.at||'')?e.at:corrDate;return !(d===date&&(!par||e.par===par));});
+  if(!keep.length) return null;
+  if(keep.length===v.biasAdj.length) return v;                                    // ไม่พบครั้งนั้น → ไม่แตะ
+  const cnt={}; keep.forEach(e=>{cnt[e.par]=(cnt[e.par]||0)+1;});
+  const dm=iso=>{const m=String(iso||'').match(/^\d{4}-(\d{2})-(\d{2})/);return m?m[2]+'/'+m[1]:'';};
+  const other=String(v.text||'').split('\n').filter(l=>!/^Adjust Bias\s+[A-Za-z\-]+\s+[+\-]/.test(l.trim()));
+  const lines=keep.map(e=>`Adjust Bias ${e.par} ${(+e.val)>=0?'+':''}${(+e.val).toFixed(3)}`+(cnt[e.par]>1&&e.at?` (${dm(e.at)})`:''));
+  return {...v,biasAdj:keep,text:[...other,...lines].filter(Boolean).join('\n')};
+}
+async function _deleteFromSummaryKV(key,date,par){
+  for(let attempt=1;attempt<=3;attempt++){
+    const r=await fetch(kvUrl('summary'),{cache:'no-store',headers:{'X-KV-Secret':KV_SECRET}});
+    if(!r.ok) throw new Error('อ่านข้อมูล Summary ไม่ได้ (HTTP '+r.status+')');
+    const j=await r.json(), full=j.record||j||{}, corr={...(full.corrections||{})};
+    if(!(key in corr)) return;                                                     // ไม่มีใน Summary (มีแค่ใน Bin B)
+    const nv=_corrDrop(corr[key],date,par);
+    if(nv===corr[key]) return;
+    if(nv) corr[key]=nv; else delete corr[key];
+    const w=await fetch(kvUrl('summary'),{method:'PUT',headers:{'Content-Type':'application/json','X-KV-Secret':KV_SECRET},body:JSON.stringify({...full,corrections:corr})});
+    if(!w.ok) throw new Error('ลบใน Summary ไม่สำเร็จ (HTTP '+w.status+')');
+    const chk=await (await fetch(kvUrl('summary'),{cache:'no-store',headers:{'X-KV-Secret':KV_SECRET}})).json();
+    const c2=((chk.record||chk||{}).corrections)||{};
+    if(nv?JSON.stringify(c2[key])===JSON.stringify(nv):!(key in c2)) return;      // ยืนยันว่าลบแล้วจริง
+    await new Promise(res=>setTimeout(res,300*attempt));
+  }
+  throw new Error('มีคนบันทึกพร้อมกัน ลองใหม่อีกครั้ง');
+}
+async function quickDeleteCorrection(encodedKey,date,encodedPar){
+  const key=decodeURIComponent(encodedKey), par=encodedPar?decodeURIComponent(encodedPar):'';
+  const cur=RAW_CORR[key];
+  const nv=_corrDrop(cur,date,par);
+  const what=nv?`Adjust Bias ${par||''} วันที่ ${date} (ครั้งอื่นในเดือนนี้ยังอยู่)`:'Correction นี้ทั้งรายการ';
+  if(!confirm('ต้องการลบ '+what+'?\nจะลบทั้งในหน้า Summary และหน้านี้ · กู้คืนไม่ได้'))return;
   try{
+    await _deleteFromSummaryKV(key,date,par);
+    SUMMARY_CORR_SIGNATURE='';
     const patched=await patchJB(data=>{
       const corrections={...(data.corrections||{})};
-      delete corrections[key];
+      const v=_corrDrop(corrections[key],date,par);
+      if(v) corrections[key]=v; else delete corrections[key];
       return {...data,corrections};
     });
     RAW_CORR=patched.corrections;
