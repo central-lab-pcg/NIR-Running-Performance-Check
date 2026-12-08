@@ -327,13 +327,14 @@ window.addEventListener('error', function (e) {
     '91900523': { pla: 'Rayong', typ: 'FG', eqp: 'DS2500', src: 'Lab', name: 'IQX Rayong FG' },   // Rayong FG (Product จากช่อง Product Name)
     '91798714': { pla: 'Indonesia', typ: 'FG', eqp: 'DS2500', src: 'Indo', name: 'NIRS DS2500' },   // Indonesia DS2500 (วัดทั้ง FG/RM)
     '91920810': { pla: 'Indonesia', typ: 'FG', eqp: 'DS3F', src: 'Indo', name: 'NIRS DS3 F' },      // Indonesia DS3F
+    '91847836': { pla: 'Myanmar', typ: 'FG', eqp: 'DS2500', src: 'MM', name: 'NIRS DS2500 Myanmar' },   // Myanmar
     '91887229': { pla: '169', typ: 'RM', eqp: 'DS2500-2', src: 'QC', name: 'PCG_DS2500_2' },
     'SMARTILAB': { pla: '169', typ: 'RM', eqp: 'DS2500', src: 'Lab', name: 'Smart iLab' },
   };
   const merged = (defs, over) => { const o = Object.assign({}, defs, over || {}); Object.keys(o).forEach(k => { if (o[k] === null) delete o[k]; }); return o; };
   NIR.aliases = db => merged(NIR.DEFAULT_ALIASES, db && db.aliases);
   // ค่าที่ยืนยันแล้ว (Plant/Eqp/Src ของเครื่อง) ทับค่าใน sep.json ที่ตั้งผิดไว้
-  NIR.INSTRUMENT_FIX = { '91798714': { pla: 'Indonesia', eqp: 'DS2500', src: 'Indo' }, '91920810': { pla: 'Indonesia', eqp: 'DS3F', src: 'Indo' } };
+  NIR.INSTRUMENT_FIX = { '91798714': { pla: 'Indonesia', eqp: 'DS2500', src: 'Indo' }, '91920810': { pla: 'Indonesia', eqp: 'DS3F', src: 'Indo' }, '91847836': { pla: 'Myanmar', eqp: 'DS2500', src: 'MM' } };
   NIR.instruments = db => {
     const m = merged(NIR.DEFAULT_INSTRUMENTS, db && db.instruments);
     Object.keys(NIR.INSTRUMENT_FIX).forEach(k => { m[k] = Object.assign({}, m[k] || NIR.DEFAULT_INSTRUMENTS[k], NIR.INSTRUMENT_FIX[k]); });
@@ -434,10 +435,10 @@ window.addEventListener('error', function (e) {
   //   "09 CAS-PL+CAS-C มันอัดเม็ด" → CAS-C,PL · "18 Wheat Product" → WP
   NIR.rmFromName = function (pn, extra) {
     const pm = String(pn || '').match(/^\s*(?:\d+[\s._-]*)?\(([^)]+)\)/);   // "(AP1) Animal Protein" / "(SBM ,DH) Soybean Meal"
-    let head = pm ? pm[1] : String(pn || '').replace(/^\s*\d+[\s._-]*/, '');
+    let head = pm ? pm[1] : String(pn || '').replace(/^\s*\d+[\s._-]*/, '').replace(/^PCG[_\s-]+/i, '');
     head = head.split(/[(\u0E00-\u0E7F]|\s-\s*|\s+-(?=\S)/)[0].trim().toUpperCase();
     if (!head) return '';
-    const syn = [[/WHEAT\s*-?\s*P(RODUCT|OLLARD)?\b/, 'WP'], [/\bCAS/, 'CAS-C,PL'], [/BROKEN\s*RICE/, 'BR,P'], [/SALMON|SKIPJACK|TUNA|FISH\s*MEAL/, 'FM'], [/FEATHER/, 'HFEM'], [/CHICKEN\s*OIL/, 'CKO'], [/YELLOW\s*CORN/, 'YC']];
+    const syn = [[/WHEAT\s*-?\s*P(RODUCT|OLLARD)?\b/, 'WP'], [/\bCAS/, 'CAS-C,PL'], [/BROKEN\s*RICE/, 'BR,P'], [/SALMON|SKIPJACK|TUNA|FISH\s*MEAL/, 'FM'], [/FEATHER/, 'HFEM'], [/CHICKEN\s*OIL/, 'CKO'], [/YELLOW\s*CORN/, 'YC'], [/PEANUT/, 'PEANUT CAKE'], [/SHRIMP|เปลือกกุ้ง/, 'SHM']];
     for (const [re, p] of syn) if (re.test(head)) return p;
     const cmp = x => String(x).toUpperCase().replace(/[^A-Z0-9]/g, '');
     const known = [...new Set(Object.keys(NIR.DEFAULT_ALIASES).filter(k => /^(nir|ilab):/.test(k)).map(k => NIR.DEFAULT_ALIASES[k]).concat(extra || []))].filter(Boolean);
@@ -601,6 +602,22 @@ window.addEventListener('error', function (e) {
     const h = header.map(x => String(x || '').trim());
     if (h.includes('Lab No.') && h.includes('Seq') && h.some(x => /-NIR$/.test(x))) return 'ilab';
     if (h.includes('Analysis Time') && h.some(x => /^Ref /.test(x))) return 'mosaic';
+    // Mosaic แบบไม่มีคำว่า Ref: คอลัมน์ค่าเคมีอยู่ "ก่อน" คอลัมน์ NIR ทันที เช่น "A_MOISTURE" | "M", "B_PROTEIN" | "CP" (ไฟล์ Myanmar)
+    if (h.includes('Analysis Time') && NIR.adjacentPairs(h).length) return 'mosaic';
+    return '';
+  };
+  NIR.MOSAIC_SYN = { 'MOISTURE': 'M', 'PROTEIN': 'CP', 'FIBER': 'FIB', 'FIBRE': 'FIB', 'FAT': 'EE' };
+  NIR.adjacentPairs = function (h) {
+    const out = [];
+    h.forEach((x, i) => {
+      if (!i || /^Ref\s/i.test(x) || /^[A-Z0-9]{1,2}_/.test(x)) return;
+      const nm = String(x).trim().toUpperCase();
+      const par = NIR.MOSAIC_PARAM[nm] || NIR.MOSAIC_SYN[nm] || NIR.customParam(nm); if (!par) return;
+      const prev = String(h[i - 1] || '').trim();
+      if (prev !== '' && !/^[A-Z0-9]{1,2}_/.test(prev)) return;
+      out.push([par, i - 1, i]);
+    });
+    return out;
     return '';
   };
 
@@ -674,6 +691,8 @@ window.addEventListener('error', function (e) {
       if (!par) { (out.unknownPars = out.unknownPars || []).push(nm); return; }   // พารามิเตอร์ที่ระบบยังไม่รู้จัก → แจ้งให้เพิ่ม
       pairs.push([par, i, nirIdx]);
     });
+    if (!pairs.length) NIR.adjacentPairs(header).forEach(p => pairs.push(p));   // ไฟล์ที่ไม่มีหัวคอลัมน์ "Ref"
+    const iDet = col('Detail');
     const iT = col('Analysis Time'), iPN = col('Product Name'), iSN = col('Sample Number'), iSer = col('Instrument Serial Number'),
       iIN = col('Instrument Name'), iLab = col('2Lab No/Job ID'), iCls = col('3LB/LA/RM/FG'), iNm = col('1Sample name'), iTyp = col('Sample Type');
     // รูปแบบวันที่ของทั้งไฟล์: export จากเครื่อง = "22-10-2026 8:13 AM" (วัน-เดือน) · ไฟล์ที่เปิด/เซฟใน Excel = "11/9/2026 4:12 PM" (เดือน/วัน)
@@ -713,11 +732,13 @@ window.addEventListener('error', function (e) {
       const nameTyp = cls0 === 'FG' ? 'FG' : (cfg ? cfg.typ : '');
       // เครื่องบางเครื่องวัดทั้ง FG และ RM → ชื่อบอกว่าเป็นวัตถุดิบชัดๆ ("(AP1) Animal Protein", "Fish Meal") ให้เป็น RM แม้เครื่องตั้งเป็น FG
       const rmP = NIR.rmFromName(pn, setPrds), fgP = NIR.productFromName(pn);
-      const strongRM = /^\s*(?:\d+[\s._-]*)?\(/.test(pn) || (/\b(meal|bran|corn|soy\w*|rice|protein|cassava|gluten|oil|hulls?)\b/i.test(pn) && !/kibble|mix/i.test(pn));
+      const strongRM = /^\s*(?:\d+[\s._-]*)?\(/.test(pn) || (/\b(meal|bran|corn|soy\w*|rice|protein|cassava|gluten|oil|hulls?|cake|husk|shell)\b/i.test(pn) && !/kibble|mix/i.test(pn));
       const asRM = !!rmP && (strongRM || nameTyp === 'RM' || !fgP);
       const byName = asRM ? rmP : (fgP || (nameTyp === 'FG' || strongRM ? '' : rmP));
       const rowTyp = asRM || (strongRM && !fgP) ? 'RM' : (cfg ? cfg.typ : '');
-      const smp = ((rayFG ? sn : (labId || sn)) + ' ' + time).trim();
+      // Sample Number เป็นแค่ชื่อย่อ (เช่น "SBM") แต่มีช่อง Detail → ใช้ Detail เป็นชื่อตัวอย่าง
+      const det0 = iDet >= 0 ? String(r[iDet] || '').replace(/\s+/g, ' ').trim() : '';
+      const smp = ((rayFG ? sn : (labId || (det0 && !/\d/.test(sn) ? det0 : sn))) + ' ' + time).trim();
       const cls = cls0;
       out.rows.push({
         origin: (cfg && cfg.name) || ('NIR ' + serial), k: 'nir:' + serial + ':' + smp, lab: ls ? ls.lab : '', seq: ls ? ls.seq : 0,
