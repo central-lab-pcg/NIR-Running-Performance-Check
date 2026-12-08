@@ -325,12 +325,20 @@ window.addEventListener('error', function (e) {
   NIR.DEFAULT_INSTRUMENTS = {
     '91915486': { pla: 'Rayong', typ: 'RM', eqp: 'DS2500', src: 'Lab', name: 'IQX Rayong RM' },   // Rayong RM
     '91900523': { pla: 'Rayong', typ: 'FG', eqp: 'DS2500', src: 'Lab', name: 'IQX Rayong FG' },   // Rayong FG (Product จากช่อง Product Name)
+    '91798714': { pla: 'Indonesia', typ: 'FG', eqp: 'DS2500', src: 'Indo', name: 'NIRS DS2500' },   // Indonesia DS2500 (วัดทั้ง FG/RM)
+    '91920810': { pla: 'Indonesia', typ: 'FG', eqp: 'DS3F', src: 'Indo', name: 'NIRS DS3 F' },      // Indonesia DS3F
     '91887229': { pla: '169', typ: 'RM', eqp: 'DS2500-2', src: 'QC', name: 'PCG_DS2500_2' },
     'SMARTILAB': { pla: '169', typ: 'RM', eqp: 'DS2500', src: 'Lab', name: 'Smart iLab' },
   };
   const merged = (defs, over) => { const o = Object.assign({}, defs, over || {}); Object.keys(o).forEach(k => { if (o[k] === null) delete o[k]; }); return o; };
   NIR.aliases = db => merged(NIR.DEFAULT_ALIASES, db && db.aliases);
-  NIR.instruments = db => merged(NIR.DEFAULT_INSTRUMENTS, db && db.instruments);
+  // ค่าที่ยืนยันแล้ว (Plant/Eqp/Src ของเครื่อง) ทับค่าใน sep.json ที่ตั้งผิดไว้
+  NIR.INSTRUMENT_FIX = { '91798714': { pla: 'Indonesia', eqp: 'DS2500', src: 'Indo' }, '91920810': { pla: 'Indonesia', eqp: 'DS3F', src: 'Indo' } };
+  NIR.instruments = db => {
+    const m = merged(NIR.DEFAULT_INSTRUMENTS, db && db.instruments);
+    Object.keys(NIR.INSTRUMENT_FIX).forEach(k => { m[k] = Object.assign({}, m[k] || NIR.DEFAULT_INSTRUMENTS[k], NIR.INSTRUMENT_FIX[k]); });
+    return m;
+  };
 
   NIR.resolveProduct = function (db, key, fallbackName) {
     const a = NIR.aliases(db);
@@ -1602,6 +1610,7 @@ html.fb .nb-switch button { border-radius: 11px; }
       <button class="btn" id="btnBulkPla">ตั้ง Plant / Eqp…</button>
       <button class="btn" id="btnSwapDM" title="สลับวันกับเดือนของแถวที่ติ๊ก เช่น 2026-09-11 → 2026-11-09">⇄ สลับวัน/เดือน</button>
       <button class="btn" id="btnFixDates" title="หาแถวที่วันที่ถูกอ่านสลับวัน/เดือน (ไฟล์ที่เซฟจาก Excel แบบ เดือน/วัน/ปี)">🗓️ ตรวจวันที่สลับ</button>
+      <button class="btn" id="btnInstFix" title="แถวจากไฟล์เครื่อง NIR ที่ Plant/Eqp/Src ไม่ตรงกับการตั้งค่าเครื่อง → แก้ให้ตรง">🔧 Eqp ตามเครื่อง</button>
       <button class="btn" id="btnTrash" title="ดูแถวที่ถูกลบ แล้วกู้คืนกลับมา">🗑️ ข้อมูลที่ลบ</button>
       <button class="btn" id="btnDupes" title="หาแถวที่ตัวอย่างเดียวกันถูกบันทึกซ้ำ (เวลาเขียนคนละแบบ)">🧹 ตรวจแถวซ้ำ</button>
       <select id="bulkSep" style="max-width:160px"><option value="">เปลี่ยน SEP เป็น…</option></select>
@@ -3264,6 +3273,51 @@ $('btnSwapDM').onclick = async () => {
   try { await saveMonths([...months], 'Swap day/month (' + plan.length + ' rows)'); dataSel.clear(); toast('สลับวัน/เดือนแล้ว ' + plan.length + ' แถว'); refreshAll(); }
   catch (e) { busy(false); S.rows = JSON.parse(backup); S._learn = null; S._idx = null; alert('ไม่สำเร็จ: ' + e.message); }
 };
+// ── Plant / Eqp / Src ตามเครื่อง: แถวที่นำเข้าจากไฟล์เครื่อง (k = "nir:<serial>:…") แต่ค่าไม่ตรงกับการตั้งค่าเครื่องปัจจุบัน ──
+function instMismatchRows() {
+  const ins = NIR.instruments(S.sepDb), out = [];
+  S.rows.forEach(r => {
+    const m = String(r.k || '').match(/^nir:([^:]+):/); if (!m) return;
+    const c = ins[m[1]]; if (!c) return;
+    const ch = {}; ['pla', 'eqp', 'src'].forEach(f => { if (c[f] && String(r[f] || '') !== String(c[f])) ch[f] = c[f]; });
+    if (Object.keys(ch).length) out.push({ r, ser: m[1], ch, name: c.name || m[1] });
+  });
+  return out;
+}
+$('btnInstFix').onclick = () => {
+  const list = instMismatchRows();
+  const ins = NIR.instruments(S.sepDb), sepIns = (S.sepDb && S.sepDb.instruments) || {};
+  const sepFix = Object.keys(NIR.INSTRUMENT_FIX).filter(k => sepIns[k] && Object.keys(NIR.INSTRUMENT_FIX[k]).some(f => sepIns[k][f] !== NIR.INSTRUMENT_FIX[k][f]));
+  if (!list.length && !sepFix.length) { toast('Plant / Eqp / Src ตรงกับเครื่องทุกแถวแล้ว ✓'); return; }
+  const by = {}; list.forEach(x => { const g = x.ser + ' ' + Object.keys(x.ch).map(f => x.r[f] + '→' + x.ch[f]).join(', '); (by[g] = by[g] || []).push(x); });
+  const h = '<div class="row" style="align-items:center"><div class="card-title" style="margin:0">🔧 Eqp ตามเครื่อง</div><span class="spacer"></span><button class="btn sm" id="ifX">✕</button></div>' +
+    '<div class="note warn" style="margin:10px 0">แถวที่นำเข้าจากเครื่องเหล่านี้มี Plant / Eqp / Src ไม่ตรงกับการตั้งค่าเครื่อง — กดแก้แล้วระบบเปลี่ยนให้ตรง (เก็บค่าเดิมไว้ในประวัติแถว)' + (sepFix.length ? ' และแก้การตั้งค่าเครื่องใน sep.json (' + sepFix.join(', ') + ')' : '') + '</div>' +
+    '<div class="tbl-wrap" style="max-height:360px"><table><thead><tr><th>เครื่อง</th><th>เปลี่ยน</th><th>จำนวน</th><th>เดือน</th></tr></thead><tbody>' +
+    Object.entries(by).map(([g, xs]) => '<tr><td>' + esc(xs[0].ser) + ' · ' + esc(xs[0].name) + '</td><td>' + esc(Object.keys(xs[0].ch).map(f => (xs[0].r[f] || '—') + ' → ' + xs[0].ch[f]).join(', ')) + '</td><td class="mono">' + xs.length + '</td><td style="font-size:11px">' + esc(uniq(xs.map(x => NIR.monthOf(x.r.d))).join(', ')) + '</td></tr>').join('') +
+    '</tbody></table></div><div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn" id="ifCancel">ยกเลิก</button><button class="btn primary" id="ifOk">แก้ ' + list.length + ' แถว</button></div>';
+  const close = modalOpen(h);
+  $('ifX').onclick = close; $('ifCancel').onclick = close;
+  $('ifOk').onclick = async () => {
+    close();
+    const snap = list.map(x => [x.r, JSON.parse(JSON.stringify(x.r))]);
+    const sepSnap = JSON.parse(JSON.stringify(S.sepDb.instruments || {}));
+    try {
+      if (sepFix.length) {
+        sepFix.forEach(k => { S.sepDb.instruments[k] = Object.assign({}, S.sepDb.instruments[k], NIR.INSTRUMENT_FIX[k]); });
+        await saveSep('Fix instrument settings ' + sepFix.join(', '));
+      }
+      if (list.length) {
+        list.forEach(x => auditEdit(x.r, x.ch));
+        await saveMonths(uniq(list.map(x => NIR.monthOf(x.r.d))), 'Fix Plant/Eqp/Src by instrument (' + list.length + ' rows)');
+      }
+      S._idx = null; refreshAll(); toast('แก้แล้ว ' + list.length + ' แถว', 5000);
+    } catch (e) {
+      busy(false); snap.forEach(([r, o]) => { Object.keys(r).forEach(k => delete r[k]); Object.assign(r, o); }); S.sepDb.instruments = sepSnap;
+      alert('ไม่สำเร็จ: ' + e.message);
+    }
+  };
+};
+
 // ── ข้อมูลที่ลบ / กู้คืน ──
 // แถวที่ลบหลังจากนี้เก็บทั้งแถวไว้ใน index.deleted[].row → กู้คืนได้ทันที
 // แถวที่ลบก่อนมีฟังก์ชันนี้ (ไม่มี row) → ดึงจากประวัติ GitHub: ไฟล์เดือนนั้น ณ commit ก่อนเวลาลบ
