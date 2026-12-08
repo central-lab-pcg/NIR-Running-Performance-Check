@@ -393,6 +393,38 @@
    "result": "pass"
   },
   {
+   "id": "mxeibsjs5yrc",
+   "src": "report",
+   "at": "2026-12-08T09:38:56.584Z",
+   "savedBy": "Gavin",
+   "d": "2026-12-08",
+   "lab": "02-QCR260011601001",
+   "smp": "CKO A",
+   "pars": [
+    "M"
+   ],
+   "by": "กวิณ",
+   "vals": {
+    "M": [
+     0.1,
+     0.11
+    ]
+   },
+   "mode": "rpd",
+   "type": "other",
+   "diff": {
+    "M": 9.52
+   },
+   "res": {
+    "M": {
+     "v": 9.52,
+     "ok": true,
+     "crit": "NIR ≤ 20 → %RPD ≤ 10"
+    }
+   },
+   "result": "pass"
+  },
+  {
    "id": "mxe3f7b6fx2s",
    "src": "manual",
    "at": "2026-12-08T02:41:41.335Z",
