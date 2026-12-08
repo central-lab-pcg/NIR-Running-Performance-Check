@@ -425,7 +425,8 @@ window.addEventListener('error', function (e) {
   //   "05 SBM DH (กากถั่วเหลือง) -บด" → SBM · "08 BRP (ปลายข้าวนึ่ง)" → BR,P · "14 RB S" → RB,S
   //   "09 CAS-PL+CAS-C มันอัดเม็ด" → CAS-C,PL · "18 Wheat Product" → WP
   NIR.rmFromName = function (pn, extra) {
-    let head = String(pn || '').replace(/^\s*\d+[\s._-]*/, '');
+    const pm = String(pn || '').match(/^\s*(?:\d+[\s._-]*)?\(([^)]+)\)/);   // "(AP1) Animal Protein" / "(SBM ,DH) Soybean Meal"
+    let head = pm ? pm[1] : String(pn || '').replace(/^\s*\d+[\s._-]*/, '');
     head = head.split(/[(\u0E00-\u0E7F]|\s-\s*|\s+-(?=\S)/)[0].trim().toUpperCase();
     if (!head) return '';
     const syn = [[/WHEAT\s*-?\s*P(RODUCT|OLLARD)?\b/, 'WP'], [/\bCAS/, 'CAS-C,PL'], [/BROKEN\s*RICE/, 'BR,P'], [/SALMON|SKIPJACK|TUNA|FISH\s*MEAL/, 'FM'], [/FEATHER/, 'HFEM'], [/CHICKEN\s*OIL/, 'CKO'], [/YELLOW\s*CORN/, 'YC']];
@@ -656,8 +657,11 @@ window.addEventListener('error', function (e) {
     const pairs = [];
     header.forEach((h, i) => {
       const m = h.match(/^Ref\s+(.+)$/); if (!m) return;
-      const nirIdx = col(m[1]); if (nirIdx < 0) return;
       const nm = m[1].replace(/^[A-Z0-9]{1,2}_/, '').toUpperCase();
+      // ปกติ "Ref A_M" คู่กับ "A_M" · ไฟล์ที่จัดเรียงเอง ตัวอักษรนำหน้าอาจไม่ตรง ("Ref A_CP" + "B_CP") → จับคู่ตามชื่อพารามิเตอร์
+      let nirIdx = col(m[1]);
+      if (nirIdx < 0) nirIdx = header.findIndex(x => !/^Ref\s/i.test(x) && /^(?:[A-Z0-9]{1,2}_)?[^\s]+$/i.test(x) && x.replace(/^[A-Z0-9]{1,2}_/, '').toUpperCase() === nm);
+      if (nirIdx < 0) return;
       const par = NIR.MOSAIC_PARAM[nm] || NIR.customParam(nm) || (NIR.MOSAIC_EXTRA[nm] ? '~' + NIR.MOSAIC_EXTRA[nm] : '');
       if (!par) { (out.unknownPars = out.unknownPars || []).push(nm); return; }   // พารามิเตอร์ที่ระบบยังไม่รู้จัก → แจ้งให้เพิ่ม
       pairs.push([par, i, nirIdx]);
@@ -682,7 +686,8 @@ window.addEventListener('error', function (e) {
       pairs.forEach(([par, wi, ni]) => {
         const wc = NIR.labNum(r[wi]), nir = NIR.labNum(r[ni]);
         if (nir === null) return;
-        if (par[0] === '~') vx[par.slice(1)] = [wc, nir]; else v[par] = [wc, nir];
+        const o = par[0] === '~' ? vx : v, k = par[0] === '~' ? par.slice(1) : par;
+        if (o[k]) { if (o[k][0] === null) o[k][0] = wc; } else o[k] = [wc, nir];   // Ref ซ้ำ 2 คอลัมน์ (เช่น "Ref B_EE" + "Ref EE") → ใช้ตัวที่มีค่า
         any = true;
       });
       if (!any) { out.skipped++; return; }
@@ -698,7 +703,12 @@ window.addEventListener('error', function (e) {
       //   FG → ชนิดสัตว์ + Kibble/Mix2 · RM → รหัสวัตถุดิบ (SBM, CGM, BR,P …)
       const rayFG = !!(cfg && cfg.pla === 'Rayong' && cfg.typ === 'FG');   // Rayong FG: Sample = Sample Number (E) + Analysis Time (A)
       const nameTyp = cls0 === 'FG' ? 'FG' : (cfg ? cfg.typ : '');
-      const byName = nameTyp === 'FG' ? NIR.productFromName(pn) : (NIR.rmFromName(pn, setPrds) || (nameTyp ? '' : NIR.productFromName(pn)));
+      // เครื่องบางเครื่องวัดทั้ง FG และ RM → ชื่อบอกว่าเป็นวัตถุดิบชัดๆ ("(AP1) Animal Protein", "Fish Meal") ให้เป็น RM แม้เครื่องตั้งเป็น FG
+      const rmP = NIR.rmFromName(pn, setPrds), fgP = NIR.productFromName(pn);
+      const strongRM = /^\s*(?:\d+[\s._-]*)?\(/.test(pn) || (/\b(meal|bran|corn|soy\w*|rice|protein|cassava|gluten|oil|hulls?)\b/i.test(pn) && !/kibble|mix/i.test(pn));
+      const asRM = !!rmP && (strongRM || nameTyp === 'RM' || !fgP);
+      const byName = asRM ? rmP : (fgP || (nameTyp === 'FG' || strongRM ? '' : rmP));
+      const rowTyp = asRM || (strongRM && !fgP) ? 'RM' : (cfg ? cfg.typ : '');
       const smp = ((rayFG ? sn : (labId || sn)) + ' ' + time).trim();
       const cls = cls0;
       out.rows.push({
@@ -707,7 +717,7 @@ window.addEventListener('error', function (e) {
         pnProduct: byName,
         prdHint: iNm >= 0 ? String(r[iNm] || '').trim() : '',
         smp, det: '', d: NIR.parseDate(time, dateOrder),
-        pla: cfg ? cfg.pla : '', typ: cls === 'FG' ? 'FG' : (cfg ? cfg.typ : ''), eqp: cfg ? cfg.eqp : '', src: cfg ? cfg.src : '',
+        pla: cfg ? cfg.pla : '', typ: cls === 'FG' ? 'FG' : rowTyp, eqp: cfg ? cfg.eqp : '', src: cfg ? cfg.src : '',
         inst: serial, instKnown: !!cfg, instName: String(r[iIN] || '').trim(),
         v, vx: Object.keys(vx).length ? vx : undefined,
       });
@@ -2005,19 +2015,78 @@ function guessTarget(h) {
 // ════════════════════════════════════════════════════════════════════
 S.mode = null; S.fileResults = [];
 
-async function readTable(file) {
+// อ่าน "ทุกชีต" ในไฟล์ Excel → [{sheet, table}] (ไฟล์รวมหลายชีต เช่น List / Raw FG / Raw RM / Wet Chemical)
+async function readTables(file) {
   const buf = new Uint8Array(await file.arrayBuffer());
   const isBin = (buf[0] === 0x50 && buf[1] === 0x4B) || (buf[0] === 0xD0 && buf[1] === 0xCF);
   if (isBin) {
     const wb = XLSX.read(buf, { type: 'array' });
-    return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null });
+    return wb.SheetNames.map(n => ({ sheet: n, table: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: null }) }));
   }
   const text = new TextDecoder('utf-8').decode(buf);
   if (/<table/i.test(text.slice(0, 5000))) {   // บางระบบ export .xls เป็น HTML
     const wb = XLSX.read(text, { type: 'string' });
-    return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: null });
+    return wb.SheetNames.map(n => ({ sheet: n, table: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false, defval: null }) }));
   }
-  return NIR.parseCSV(text);
+  return [{ sheet: '', table: NIR.parseCSV(text) }];
+}
+async function readTable(file) { return (await readTables(file))[0].table; }
+
+// ถามว่าจะใช้ชีตไหน (ไฟล์ที่มีหลายชีต) → { nir: [index ชีตค่า NIR], wc: [index ชีตค่าเคมี] } หรือ null = ยกเลิก
+function askSheets(fname, cand, wcs) {
+  return new Promise(resolve => {
+    const kindTxt = { mosaic: 'ไฟล์เครื่อง NIR (IQX/Foss)', ilab: 'Smart iLab', foss: 'Foss' };
+    const row = (cls, i, title, sub, on) => '<label style="display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line,#e5e5e5);border-radius:10px;margin-bottom:6px;cursor:pointer">' +
+      '<input type="checkbox" class="' + cls + '" data-i="' + i + '" style="width:auto;margin-top:3px"' + (on ? ' checked' : '') + '><div><b>' + esc(title) + '</b><div style="font-size:12px;color:var(--txt3)">' + sub + '</div></div></label>';
+    const h = '<div class="row" style="align-items:center"><div class="card-title" style="margin:0">📑 เลือกชีตที่จะใช้</div><span class="spacer"></span><button class="btn sm" id="shX">✕</button></div>' +
+      '<div class="note" style="margin:10px 0">ไฟล์ <b>' + esc(fname) + '</b> มีหลายชีต — ติ๊กชีตที่ต้องการนำเข้า</div>' +
+      '<div style="font-size:12px;font-weight:700;margin:8px 0 4px">ชีตค่า NIR</div>' +
+      cand.map((r, i) => {
+        const prds = uniq(r.rows.map(x => x.pnProduct || x.prdName).filter(Boolean));
+        return row('shN', i, r._sheet || '(ชีตแรก)', r.rows.length + ' แถว · ' + (kindTxt[r.kind] || r.kind) + (prds.length ? ' · ' + esc(prds.slice(0, 6).join(', ')) + (prds.length > 6 ? ' …' : '') : ''), true);
+      }).join('') +
+      (wcs.length ? '<div style="font-size:12px;font-weight:700;margin:12px 0 4px">ชีตค่าเคมี (ใช้เติม WC ให้แถวที่ยังไม่มี Ref ตาม Sample Number)</div>' +
+        wcs.map((w, i) => row('shW', i, w.sheet, Object.keys(w.map).length + ' ตัวอย่าง', true)).join('') : '') +
+      '<div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn" id="shCancel">ไม่นำเข้าไฟล์นี้</button><button class="btn primary" id="shOk">ใช้ชีตที่เลือก</button></div>';
+    const close = modalOpen(h);
+    const done = v => { close(); resolve(v); };
+    $('shX').onclick = () => done(null); $('shCancel').onclick = () => done(null);
+    $('shOk').onclick = () => {
+      const nir = [...document.querySelectorAll('.shN:checked')].map(b => +b.dataset.i);
+      if (!nir.length) { toast('เลือกชีตค่า NIR อย่างน้อย 1 ชีต'); return; }
+      done({ nir, wc: [...document.querySelectorAll('.shW:checked')].map(b => +b.dataset.i) });
+    };
+  });
+}
+function fillWcSheet(res, wc) {   // แถวที่ Sample Number ตรงกับชีตค่าเคมีและยังไม่มี Ref → ใส่ WC
+  Object.defineProperty(res, '_wcSheet', { value: wc, enumerable: false, configurable: true });
+  res.rows.forEach(r => {
+    const id = String(r.smp || '').trim().split(/\s+/)[0].toUpperCase(), w = wc[id]; if (!w) return;
+    let n = 0; Object.keys(r.v).forEach(p => { if (r.v[p][0] === null && w[p] !== undefined) { r.v[p][0] = w[p]; n++; } });
+    if (n) r.wcSheet = true;
+  });
+}
+// ชีตค่าเคมี (WC) แยกต่างหาก เช่น "Wet Chemical": มีคอลัมน์ Identity Number + Moisture / Crude Protein / Fat-AH …
+// → { 'เลขตัวอย่าง': {M: 11.53, CP: 29.74, …} } ใช้เติม WC ให้แถว NIR ที่ Sample Number ตรงกัน
+const WC_SHEET_COLS = [[/moisture|ความชื้น/i, 'M'], [/crude\s*protein|^protein/i, 'CP'], [/fat\s*-?\s*ah|\bah\b/i, 'AH'], [/fat\s*-?\s*ee|\bee\b/i, 'EE'],
+  [/fib(er|re)/i, 'FIB'], [/water\s*activity|^aw$/i, 'Aw'], [/^ash/i, 'ASH'], [/tvbn|tvb-n/i, 'TVBN'], [/pepsin|digest/i, 'PD'], [/^starch/i, 'Starch'], [/^sand/i, 'Sand'],
+  [/^ca(lcium)?$/i, 'Ca'], [/^p$|phosph/i, 'P'], [/nacl|salt/i, 'NaCl'], [/^bht/i, 'BHT'], [/^ffa/i, 'FFA']];
+function wcSheetMap(table) {
+  for (let h = 0; h < Math.min(15, table.length); h++) {
+    const hd = (table[h] || []).map(c => String(c ?? '').trim());
+    const iId = hd.findIndex(c => /identity\s*n(o|umber)|sample\s*n(o|umber)|lab\s*n(o|umber)/i.test(c));
+    if (iId < 0) continue;
+    const cols = []; hd.forEach((c, i) => { const m = WC_SHEET_COLS.find(([re]) => re.test(c)); if (m && i !== iId) cols.push([i, m[1]]); });
+    if (cols.length < 2) continue;
+    const map = {};
+    table.slice(h + 1).forEach(r => {
+      const id = String((r || [])[iId] ?? '').trim(); if (!id) return;
+      const o = {}; cols.forEach(([i, p]) => { const v = NIR.num(r[i]); if (v !== null && v !== undefined && !isNaN(v)) o[p] = v; });
+      if (Object.keys(o).length) map[id.toUpperCase()] = Object.assign(map[id.toUpperCase()] || {}, o);
+    });
+    return Object.keys(map).length ? map : null;
+  }
+  return null;
 }
 
 async function handleFiles(files) {
@@ -2026,11 +2095,29 @@ async function handleFiles(files) {
   const unknown = [];
   for (const f of files) {
     try {
-      const table = await readTable(f);
-      const res = table.length ? NIR.parseSource(table, S.sepDb, f.name) : { kind: '' };
-      if (!res.kind) { unknown.push(f.name); continue; }
-      Object.defineProperty(res, '_table', { value: table, enumerable: false });   // เก็บไว้อ่านใหม่หลังเพิ่มพารามิเตอร์
-      S.fileResults = S.fileResults.filter(r => r.file !== f.name).concat([res]);
+      const sheets = await readTables(f), cand = [], wcs = [];
+      sheets.forEach(({ sheet, table }) => {
+        if (!table.length) return;
+        const name = sheets.length > 1 ? f.name + ' · ' + sheet : f.name;
+        const res = NIR.parseSource(table, S.sepDb, name);
+        if (res.kind) { res.file = name; res._sheet = sheet; Object.defineProperty(res, '_table', { value: table, enumerable: false }); cand.push(res); return; }   // เก็บไว้อ่านใหม่หลังเพิ่มพารามิเตอร์
+        const m = wcSheetMap(table); if (m) wcs.push({ sheet, map: m });   // ชีตค่าเคมี
+      });
+      if (!cand.length) { unknown.push(f.name); continue; }
+      // หลายชีต → ถามก่อนว่าจะใช้ชีตไหน
+      let got = cand, wc = {};
+      if (cand.length + wcs.length > 1) {
+        busy(false);
+        const pick = await askSheets(f.name, cand, wcs);
+        busy(true, 'กำลังอ่านไฟล์…');
+        if (!pick) continue;
+        got = cand.filter((_, i) => pick.nir.includes(i));
+        wcs.filter((_, i) => pick.wc.includes(i)).forEach(w => Object.assign(wc, w.map));
+        if (!got.length) continue;
+      } else wcs.forEach(w => Object.assign(wc, w.map));
+      if (Object.keys(wc).length) got.forEach(res => fillWcSheet(res, wc));   // เติม WC จากชีตค่าเคมี
+      const names = new Set(got.map(r => r.file));
+      S.fileResults = S.fileResults.filter(r => !names.has(r.file)).concat(got);
     } catch (e) { unknown.push(f.name + ' (' + e.message + ')'); }
   }
   busy(false);
@@ -2088,7 +2175,7 @@ function renderFileList() {
   $('fileList').querySelectorAll('[data-addpar]').forEach(b => b.onclick = async () => {
     const key = await addParamDialog(b.dataset.addpar, [b.dataset.addpar]);
     if (!key) return;
-    S.fileResults = S.fileResults.map(r => { if (!r._table) return r; const n = NIR.parseSource(r._table, S.sepDb, r.file); Object.defineProperty(n, '_table', { value: r._table, enumerable: false }); return n; });
+    S.fileResults = S.fileResults.map(r => { if (!r._table) return r; const n = NIR.parseSource(r._table, S.sepDb, r.file); n.file = r.file; Object.defineProperty(n, '_table', { value: r._table, enumerable: false }); if (r._wcSheet) fillWcSheet(n, r._wcSheet); return n; });
     buildFilePreview(); toast('✅ เพิ่มพารามิเตอร์ ' + key + ' แล้ว — อ่านไฟล์ใหม่ให้แล้ว', 5000);
   });
 }
