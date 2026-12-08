@@ -1636,6 +1636,8 @@ html.fb .nb-switch button { border-radius: 11px; }
       <button class="btn" id="btnDupes" title="หาแถวที่ตัวอย่างเดียวกันถูกบันทึกซ้ำ (เวลาเขียนคนละแบบ)">🧹 ตรวจแถวซ้ำ</button>
       <select id="bulkSep" style="max-width:160px"><option value="">เปลี่ยน SEP เป็น…</option></select>
       <button class="btn" id="btnBulkSep">เปลี่ยน SEP แถวที่เลือก</button>
+      <input type="date" id="bulkDate" title="วันที่ใหม่สำหรับแถวที่ติ๊ก" style="width:auto">
+      <button class="btn" id="btnBulkDate" title="ย้ายแถวที่ติ๊กไปวันที่นี้ (ข้ามเดือนได้)">📅 ย้ายวันที่แถวที่เลือก</button>
       <button class="btn danger" id="btnBulkDel">ลบแถวที่เลือก</button>
     </div>
     <div class="tbl-wrap" id="dataWrap"></div>
@@ -3025,6 +3027,28 @@ $('btnBulkSep').onclick = async () => {
   if (!months.size) { toast('แถวที่เลือกใช้ SEP นี้อยู่แล้ว'); return; }
   try { await saveMonths([...months], 'Change SEP → ' + code + ' (' + dataSel.size + ' rows)'); dataSel.clear(); toast('เปลี่ยนแล้ว'); refreshAll(); }
   catch (e) { busy(false); S.rows = JSON.parse(backup); alert('ไม่สำเร็จ: ' + e.message); }
+};
+
+// ย้ายวันที่หลายแถวพร้อมกัน (ติ๊กแถว → เลือกวันที่ → กด) · ข้ามเดือนได้ · เก็บวันที่เดิมไว้ในประวัติแถว
+$('btnBulkDate').onclick = async () => {
+  const d = $('bulkDate').value;
+  if (!dataSel.size) { toast('ติ๊กแถวที่จะย้ายก่อน'); return; }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) { toast('เลือกวันที่ใหม่ก่อน'); return; }
+  const pick = S.rows.filter(r => dataSel.has(String(r.no)) && r.d !== d);
+  if (!pick.length) { toast('แถวที่เลือกเป็นวันที่ ' + dmy(d) + ' อยู่แล้ว'); return; }
+  const from = uniq(pick.map(r => NIR.monthOf(r.d)));
+  if (!confirm('ย้าย ' + pick.length + ' แถว ไปวันที่ ' + dmy(d) + '?' + (from.some(m => m !== NIR.monthOf(d)) ? '\n(ย้ายจากเดือน ' + from.join(', ') + ' → ' + NIR.monthOf(d) + ')' : ''))) return;
+  const backup = JSON.stringify(S.rows), months = new Set([NIR.monthOf(d)]);
+  pick.forEach(r => {
+    months.add(NIR.monthOf(r.d));
+    const ch = { d };
+    if (r.pos && NIR.monthOf(r.d) !== NIR.monthOf(d)) ch.pos = '';   // ลำดับ ▲▼ เดิมผูกกับเดือนเก่า → ใช้ลำดับตามเวลาวิเคราะห์แทน
+    auditEdit(r, ch);
+  });
+  try {
+    await saveMonths([...months], 'Change date → ' + d + ' (' + pick.length + ' rows' + (months.size > 1 ? ', move ' + [...months].sort().join(' / ') : '') + ')');
+    dataSel.clear(); S._idx = null; toast('ย้ายวันที่แล้ว ' + pick.length + ' แถว'); refreshAll();
+  } catch (e) { busy(false); S.rows = JSON.parse(backup); S._idx = null; alert('ไม่สำเร็จ: ' + e.message); }
 };
 
 // ── แก้ไขข้อมูลที่บันทึกแล้ว + audit trail ───────────────────────────────
