@@ -1,4 +1,4 @@
-{"version":1,"updated":"2026-12-08T02:01:53.056Z",
+{"version":1,"updated":"2026-12-08T04:34:21.516Z",
 "sets":{
 "AF1":{"prd":"Aqua Food","sep":{"M":0.281,"CP":0.7249,"AH":0.5897,"FIB":0.4961,"ASH":0.4959,"Ca":0.0992,"P":0.1074,"Aw":0.0461,"NaCl":0.165},"note":"ย้ายจาก Excel เดิม"},
 "AF2":{"prd":"Aqua Food","sep":{"M":0.269174,"CP":0.449218,"AH":0.34503,"FIB":0.471686,"ASH":0.403849,"Ca":0.106305,"P":0.09536,"Aw":0.03447,"NaCl":0.156506},"note":"ย้ายจาก Excel เดิม"},
@@ -94,6 +94,7 @@
 "MF01-3":{"prd":"MF01 02","sep":{"M":0.19,"CP":1.15,"AH":0.13,"ASH":0.1,"Aw":0.03,"pH":0.05},"note":"ย้ายจาก Excel เดิม"},
 "Mix1-1":{"prd":"Mix1 Online","sep":{"M":0.271396,"CP":1.219488,"AH":0.721779,"FIB":0.62238},"note":"ย้ายจาก Excel เดิม"},
 "Mix1-2":{"prd":"Mix1 Online","sep":{"M":0.24,"CP":1.36,"AH":0.47,"FIB":0.86},"note":"ย้ายจาก Excel เดิม"},
+"PEANUT1":{"prd":"PEANUT CAKE","sep":{"M":0.13,"CP":0.6,"EE":0.59,"FIB":0.31},"note":"EQA 2026-08-31"},
 "PEC06-1":{"prd":"PEC06","sep":{"M":0.61,"CP":0.39,"ASH":0.8,"pH":0.35,"Fat-C":0.23},"note":"ย้ายจาก Excel เดิม"},
 "PEC06-2":{"prd":"PEC06","sep":{"M":0.28,"CP":0.37,"ASH":1.1,"pH":0.04,"Fat-C":0.15},"note":"ย้ายจาก Excel เดิม"},
 "PEC06-3":{"prd":"PEC06","sep":{"M":0.29,"CP":0.4,"ASH":1,"pH":0.05,"Fat-C":0.14},"note":"ย้ายจาก Excel เดิม"},
@@ -326,6 +327,7 @@
 {"prd":"Liver","pla":"POC","sep":"Liver2","from":"2026-03-01"},
 {"prd":"MBM(OVINE)","pla":"169","sep":"MBM1","from":"2025-02-01"},
 {"prd":"MBM(OVINE)","pla":"169","sep":"MBM2","from":"2025-10-01"},
+{"prd":"MBM(OVINE)","pla":"Indonesia","sep":"MBM2","from":"2026-08-24"},
 {"prd":"MBM(OVINE)","pla":"Myanmar","sep":"MBM1","from":"2025-01-01"},
 {"prd":"MBM(OVINE)","pla":"Rayong","sep":"MBM2","from":"2025-11-01"},
 {"prd":"MF01 02","pla":"POC","sep":"MF01-3","from":"2026-08-01"},
@@ -333,6 +335,8 @@
 {"prd":"MF01","pla":"POC","sep":"MF01-2","from":"2025-12-01"},
 {"prd":"Mix1 Online","pla":"169","sep":"Mix1-1","from":"2025-02-01"},
 {"prd":"Mix1 Online","pla":"169","sep":"Mix1-2","from":"2026-04-01"},
+{"prd":"PEANUT CAKE","pla":"*","sep":"PEANUT1","from":"2026-08-31"},
+{"prd":"PEANUT CAKE","pla":"Myanmar","sep":"PEANUT1","from":"2026-08-31"},
 {"prd":"PEC  LH SDF","pla":"POC","sep":"PEC1","from":"2025-01-01"},
 {"prd":"PEC  LH SDF","pla":"POC","sep":"PEC2","from":"2025-03-01"},
 {"prd":"PEC  LH SDF","pla":"POC","sep":"PEC3","from":"2025-11-01"},
@@ -425,8 +429,7 @@
 {"prd":"YC","pla":"169","sep":"YC2","from":"2026-01-01"},
 {"prd":"YC","pla":"Indonesia","sep":"YC2","from":"2026-03-01"},
 {"prd":"YC","pla":"Rayong","sep":"YC1","from":"2025-01-01"},
-{"prd":"YC","pla":"Rayong","sep":"YC2","from":"2026-01-01"},
-{"prd":"MBM(OVINE)","pla":"Indonesia","sep":"MBM2","from":"2026-08-24"}
+{"prd":"YC","pla":"Rayong","sep":"YC2","from":"2026-01-01"}
 ],
 "aliases":{"nir:15":"BP-PL",
 "nir:16":"SHM",
