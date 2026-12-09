@@ -589,11 +589,13 @@ window.addEventListener('error', function (e) {
   // พารามิเตอร์ที่ความหมายขึ้นกับ Product — เก็บไว้ก่อน แล้วค่อยแปลงเมื่อรู้ Product (ไม่ตรง Product ไหน = ไม่ใช้)
   NIR.MOSAIC_EXTRA = { 'FAT': 'FAT' };
   NIR.PRODUCT_PARAM_MAP = { 'Goat Milk': { FAT: 'AH' } };   // เฉพาะ Goat Milk: Fat = AH
+  NIR.PLANT_PARAM_MAP = { 'POC': { FAT: 'Fat-C' } };         // เฉพาะ Plant POC: Fat = Fat-C (Product ตั้งเองไว้ก่อน)
   NIR.applyProductParams = function (r) {
     if (!r || !r.vx) return;
     (r._vxSet || []).forEach(k => delete r.v[k]);   // Product เปลี่ยน → ถอนค่าที่แปลงไว้เดิม
     r._vxSet = [];
-    const mp = NIR.PRODUCT_PARAM_MAP[NIR.normProduct(r.prd || '')];
+    const pl = Object.keys(NIR.PLANT_PARAM_MAP).find(k => k.toLowerCase() === String(r.pla || '').toLowerCase());
+    const mp = NIR.PRODUCT_PARAM_MAP[NIR.normProduct(r.prd || '')] || (pl && NIR.PLANT_PARAM_MAP[pl]);
     if (!mp) return;
     Object.keys(r.vx).forEach(k => { const t = mp[k]; if (t && !r.v[t]) { r.v[t] = r.vx[k].slice(); r._vxSet.push(t); } });
   };
@@ -733,9 +735,10 @@ window.addEventListener('error', function (e) {
       // เครื่องบางเครื่องวัดทั้ง FG และ RM → ชื่อบอกว่าเป็นวัตถุดิบชัดๆ ("(AP1) Animal Protein", "Fish Meal") ให้เป็น RM แม้เครื่องตั้งเป็น FG
       const rmP = NIR.rmFromName(pn, setPrds), fgP = NIR.productFromName(pn);
       const strongRM = /^\s*(?:\d+[\s._-]*)?\(/.test(pn) || (/\b(meal|bran|corn|soy\w*|rice|protein|cassava|gluten|oil|hulls?|cake|husk|shell)\b/i.test(pn) && !/kibble|mix/i.test(pn));
-      const asRM = !!rmP && (strongRM || nameTyp === 'RM' || !fgP);
-      const byName = asRM ? rmP : (fgP || (nameTyp === 'FG' || strongRM ? '' : rmP));
-      const rowTyp = asRM || (strongRM && !fgP) ? 'RM' : (cfg ? cfg.typ : '');
+      const feedMill = !nameTyp || nameTyp === 'FG' || nameTyp === 'RM';   // POC / Wet Food ใช้ Product ของตัวเอง ไม่ใช้กฎชื่อ FG/RM
+      const asRM = feedMill && !!rmP && (strongRM || nameTyp === 'RM' || !fgP);
+      const byName = !feedMill ? '' : asRM ? rmP : (fgP || (nameTyp === 'FG' || strongRM ? '' : rmP));
+      const rowTyp = feedMill && (asRM || (strongRM && !fgP)) ? 'RM' : (cfg ? cfg.typ : '');
       // Sample Number เป็นแค่ชื่อย่อ (เช่น "SBM") แต่มีช่อง Detail → ใช้ Detail เป็นชื่อตัวอย่าง
       const det0 = iDet >= 0 ? String(r[iDet] || '').replace(/\s+/g, ' ').trim() : '';
       const smp = ((rayFG ? sn : (labId || (det0 && !/\d/.test(sn) ? det0 : sn))) + ' ' + time).trim();
