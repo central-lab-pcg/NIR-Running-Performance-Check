@@ -983,6 +983,9 @@ details.card[open]>summary::after{content:'▴'}
 .steps li::before{content:counter(s);position:absolute;left:0;top:4px;width:20px;height:20px;border-radius:50%;background:var(--blue-bg);color:var(--blue);font-weight:700;font-size:11px;display:flex;align-items:center;justify-content:center}
 a{color:var(--blue)}
 @media(max-width:600px){body{padding:16px 16px 60px}}
+/* ค่าที่มีในระบบแล้ว (ตอนนำเข้าซ้ำ) → สีเทา */
+td.insys, td.insys .raw, td.insys .lim { color: #a3a3a3 !important; }
+td.insys .pv { background: #f1f1f1 !important; color: #a3a3a3 !important; border-color: #e5e5e5 !important; }
 </style>
 <!-- ===== NIR themes: Finance / Feature / Bento / Classic — สลับได้ที่ปุ่มมุมซ้ายล่าง ===== -->
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@200;300;400;500;600;700&family=Geist+Mono:wght@500;600&display=swap" rel="stylesheet">
@@ -2464,14 +2467,20 @@ function diffCell(r, par) {
   const dp = DEC[par] ?? 2;
   const fill = r.filled && r.filled.includes(par) ? '*' : '';
   const lim = NIR.limits(S.sepDb, r.sep, par);
-  const raw = showRaw() ? '<div class="raw"><span title="WC (ค่าเคมี)' + (fill ? ' เติมจาก Smart iLab' : '') + '">' + (wc === null ? '<i>รอ WC</i>' : fmt(wc, dp) + fill) + '</span><span class="sep">|</span><span title="NIR">' + (nir === null ? '<i>–</i>' : fmt(nir, dp)) + '</span></div>' +
+  // ค่าที่ "มีอยู่ในระบบแล้ว" (แถวเดิมที่จับคู่ได้) → สีเทา ให้เห็นเฉพาะค่าที่จะเติมใหม่
+  const old = r.match && r.match.v ? r.match.v[par] : null;
+  const inSys = i => !!old && old[i] !== null && old[i] !== undefined;
+  const allOld = !!r.match && [0, 1].every(i => pair[i] === null || inSys(i));
+  const gs = i => r.match && !allOld && inSys(i) ? ' style="color:#a3a3a3"' : '';
+  const raw = showRaw() ? '<div class="raw"><span' + gs(0) + ' title="WC (ค่าเคมี)' + (fill ? ' เติมจาก Smart iLab' : '') + (inSys(0) ? ' · มีในระบบแล้ว' : '') + '">' + (wc === null ? '<i>รอ WC</i>' : fmt(wc, dp) + fill) + '</span><span class="sep">|</span><span' + gs(1) + ' title="NIR' + (inSys(1) ? ' · มีในระบบแล้ว' : '') + '">' + (nir === null ? '<i>–</i>' : fmt(nir, dp)) + '</span></div>' +
     (lim ? '<div class="lim">±' + +lim.u2.toFixed(4) + ' / ±' + +lim.u3.toFixed(4) + '</div>' : '') : '';
-  if (wc === null || nir === null) return '<td><div class="cellv"><span class="pv n">' + (showRaw() ? '—' : (wc === null ? 'NIR ' + fmt(nir, dp) : 'WC ' + fmt(wc, dp))) + '</span>' + raw + '</div></td>';
+  const tdc = allOld ? ' class="insys"' : '';
+  if (wc === null || nir === null) return '<td' + tdc + '><div class="cellv"><span class="pv n">' + (showRaw() ? '—' : (wc === null ? 'NIR ' + fmt(nir, dp) : 'WC ' + fmt(wc, dp))) + '</span>' + raw + '</div></td>';
   const d = wc - nir;
   let cls = 'n';
   if (lim) cls = Math.abs(d) <= lim.u2 + 1e-9 ? 'g' : Math.abs(d) <= lim.u3 + 1e-9 ? 'a' : 'r';
   const tip = 'WC ' + fmt(wc, dp) + (fill ? ' (จาก Smart iLab)' : '') + ' − NIR ' + fmt(nir, dp) + ' = ' + fmt(d, dp) + (lim ? ' | 2SEP ±' + lim.u2 + ' · 3SEP ±' + lim.u3 + ' (' + r.sep + ')' : ' | ไม่มี SEP');
-  return '<td title="' + esc(tip) + '"><div class="cellv"><span class="pv ' + cls + '">' + (d >= 0 ? '+' : '') + fmt(d, dp) + '</span>' + raw + '</div></td>';
+  return '<td' + tdc + ' title="' + esc(tip + (allOld ? ' · มีในระบบแล้ว (ไม่เปลี่ยน)' : '')) + '"><div class="cellv"><span class="pv ' + cls + '">' + (d >= 0 ? '+' : '') + fmt(d, dp) + '</span>' + raw + '</div></td>';
 }
 function parTh(p) { return '<th>' + esc(p) + (showRaw() ? '<div class="thsub">WC | NIR<br>±2SEP / ±3SEP</div>' : '') + '</th>'; }
 function isOutlier(r, p) {
