@@ -789,6 +789,158 @@
     }
    },
    "result": "pass"
+  },
+  {
+   "id": "mxh1rtwhnt3n",
+   "src": "report",
+   "at": "2026-12-10T04:18:49.883Z",
+   "savedBy": "Gavin",
+   "d": "2026-12-10",
+   "lab": "02-QCR260011706007",
+   "smp": "CGM",
+   "pars": [
+    "M",
+    "CP",
+    "EE",
+    "FIB"
+   ],
+   "by": "กวิณ",
+   "vals": {
+    "M": [
+     7.83,
+     7.81
+    ],
+    "CP": [
+     65.3,
+     65.1
+    ],
+    "EE": [
+     1.82,
+     1.85
+    ],
+    "FIB": [
+     0.997,
+     0.976
+    ]
+   },
+   "mode": "rpd",
+   "type": "other",
+   "diff": {
+    "M": 0.26,
+    "CP": 0.2,
+    "EE": 1.14,
+    "FIB": 2.13
+   },
+   "res": {
+    "M": {
+     "v": 0.26,
+     "ok": true,
+     "crit": "NIR ≤ 20 → %RPD ≤ 10"
+    },
+    "CP": {
+     "v": 0.2,
+     "ok": true,
+     "crit": "NIR > 20 → %RPD < 5"
+    },
+    "EE": {
+     "v": 1.14,
+     "ok": true,
+     "crit": "NIR ≤ 20 → %RPD ≤ 10"
+    },
+    "FIB": {
+     "v": 2.13,
+     "ok": true,
+     "crit": "NIR ≤ 20 → %RPD ≤ 10"
+    }
+   },
+   "result": "pass"
+  },
+  {
+   "id": "mxh1rtwhcnza",
+   "src": "report",
+   "at": "2026-12-10T04:18:49.883Z",
+   "savedBy": "Gavin",
+   "d": "2026-12-10",
+   "lab": "02-QCR260011706015",
+   "smp": "PC-FM",
+   "pars": [
+    "M",
+    "CP",
+    "EE",
+    "ASH",
+    "TVBN",
+    "BHT"
+   ],
+   "by": "กวิณ",
+   "vals": {
+    "M": [
+     4.75,
+     4.77
+    ],
+    "CP": [
+     63.1,
+     63.4
+    ],
+    "EE": [
+     10.8,
+     11.1
+    ],
+    "ASH": [
+     20.4,
+     20.4
+    ],
+    "TVBN": [
+     81.7,
+     79
+    ],
+    "BHT": [
+     358,
+     341
+    ]
+   },
+   "mode": "rpd",
+   "type": "other",
+   "diff": {
+    "M": 0.42,
+    "CP": 0.32,
+    "EE": 2.53,
+    "ASH": 0,
+    "TVBN": 3.3,
+    "BHT": 4.75
+   },
+   "res": {
+    "M": {
+     "v": 0.42,
+     "ok": true,
+     "crit": "NIR ≤ 20 → %RPD ≤ 10"
+    },
+    "CP": {
+     "v": 0.32,
+     "ok": true,
+     "crit": "NIR > 20 → %RPD < 5"
+    },
+    "EE": {
+     "v": 2.53,
+     "ok": true,
+     "crit": "NIR ≤ 20 → %RPD ≤ 10"
+    },
+    "ASH": {
+     "v": 0,
+     "ok": true,
+     "crit": "NIR > 20 → %RPD < 5"
+    },
+    "TVBN": {
+     "v": 3.3,
+     "ok": true,
+     "crit": "NIR > 20 → %RPD < 5"
+    },
+    "BHT": {
+     "v": 4.75,
+     "ok": true,
+     "crit": "NIR > 20 → %RPD < 5"
+    }
+   },
+   "result": "pass"
   }
  ],
  "deleted": []
