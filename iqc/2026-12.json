@@ -1574,6 +1574,128 @@
     }
    },
    "result": "pass"
+  },
+  {
+   "id": "mxwvbobibg5e",
+   "src": "report",
+   "at": "2026-12-21T06:02:37.309Z",
+   "savedBy": "Mintra",
+   "d": "2026-12-21",
+   "lab": "08-RD-Cat260012222001",
+   "smp": "CF",
+   "pars": [
+    "M",
+    "CP",
+    "AH",
+    "FIB",
+    "ASH",
+    "Ca",
+    "P",
+    "NaCl",
+    "Aw"
+   ],
+   "by": "มินตรา",
+   "vals": {
+    "M": [
+     5.02,
+     5.07
+    ],
+    "CP": [
+     46.4,
+     46.5
+    ],
+    "AH": [
+     10.1,
+     9.93
+    ],
+    "FIB": [
+     2.88,
+     2.78
+    ],
+    "ASH": [
+     9.4,
+     9.4
+    ],
+    "Ca": [
+     1.7,
+     1.7
+    ],
+    "P": [
+     1.22,
+     1.22
+    ],
+    "NaCl": [
+     2.01,
+     2.01
+    ],
+    "Aw": [
+     0.3,
+     0.31
+    ]
+   },
+   "mode": "diff",
+   "type": "cat",
+   "diff": {
+    "M": -0.05,
+    "CP": 0,
+    "AH": 0.17,
+    "FIB": 0.1,
+    "ASH": 0,
+    "Ca": 0.01,
+    "P": 0,
+    "NaCl": 0,
+    "Aw": -0.01
+   },
+   "res": {
+    "M": {
+     "v": -0.05,
+     "ok": true,
+     "crit": "Cat Food ±0.5"
+    },
+    "CP": {
+     "v": 0,
+     "ok": true,
+     "crit": "Cat Food ±0.5",
+     "note": "ค่าอยู่นอกช่วง 1.07–42.7"
+    },
+    "AH": {
+     "v": 0.17,
+     "ok": true,
+     "crit": "Cat Food ±0.5"
+    },
+    "FIB": {
+     "v": 0.1,
+     "ok": true,
+     "crit": "Cat Food ±0.5"
+    },
+    "ASH": {
+     "v": 0,
+     "ok": true,
+     "crit": "Cat Food ±0.5"
+    },
+    "Ca": {
+     "v": 0.01,
+     "ok": true,
+     "crit": "Cat Food ±0.5"
+    },
+    "P": {
+     "v": 0,
+     "ok": true,
+     "crit": "Cat Food ±0.5"
+    },
+    "NaCl": {
+     "v": 0,
+     "ok": true,
+     "crit": "Cat Food ±0.5"
+    },
+    "Aw": {
+     "v": -0.01,
+     "ok": true,
+     "crit": "Cat Food ±0.5",
+     "note": "ค่าอยู่นอกช่วง 1.07–42.7"
+    }
+   },
+   "result": "pass"
   }
  ],
  "deleted": []
