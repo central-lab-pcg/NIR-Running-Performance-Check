@@ -1696,6 +1696,82 @@
     }
    },
    "result": "pass"
+  },
+  {
+   "id": "my19p7zry1qb",
+   "src": "report",
+   "at": "2026-12-24T07:56:08.594Z",
+   "savedBy": "Gavin",
+   "d": "2026-12-24",
+   "lab": "02-QCR260012396001",
+   "smp": "CAS-PL",
+   "pars": [
+    "M",
+    "FIB",
+    "ASH",
+    "Sand",
+    "Starch"
+   ],
+   "by": "กวิณ",
+   "vals": {
+    "M": [
+     10.2,
+     10.1
+    ],
+    "FIB": [
+     5.83,
+     5.8
+    ],
+    "ASH": [
+     4,
+     4
+    ],
+    "Sand": [
+     1.52,
+     1.62
+    ],
+    "Starch": [
+     60.7,
+     60.6
+    ]
+   },
+   "mode": "rpd",
+   "type": "other",
+   "diff": {
+    "M": 0.98,
+    "FIB": 0.5,
+    "ASH": 0,
+    "Sand": 6.42,
+    "Starch": 0.23
+   },
+   "res": {
+    "M": {
+     "v": 0.98,
+     "ok": true,
+     "crit": "NIR ≤ 20 → %RPD ≤ 10"
+    },
+    "FIB": {
+     "v": 0.5,
+     "ok": true,
+     "crit": "NIR ≤ 20 → %RPD ≤ 10"
+    },
+    "ASH": {
+     "v": 0,
+     "ok": true,
+     "crit": "NIR ≤ 20 → %RPD ≤ 10"
+    },
+    "Sand": {
+     "v": 6.42,
+     "ok": true,
+     "crit": "NIR ≤ 20 → %RPD ≤ 10"
+    },
+    "Starch": {
+     "v": 0.23,
+     "ok": true,
+     "crit": "NIR > 20 → %RPD < 5"
+    }
+   },
+   "result": "pass"
   }
  ],
  "deleted": []
